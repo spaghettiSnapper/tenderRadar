@@ -1,0 +1,34 @@
+# What Tender Radar tracks. Committed and reviewed: changing the niche is a
+# pull request (ADR-0014). Per-environment values and secrets do NOT go here;
+# they are TENDER_RADAR_* environment variables (see .env.example).
+#
+# Validated at start-up by tender_radar.settings.TrackingConfig. Check it with:
+#   uv run python -m tender_radar.settings
+
+# The niche gets the paid enrichment: LLM extraction, Companies House API calls
+# and fuzzy supplier matching. Everything else is still ingested and parsed.
+# ADR-0024: UK-wide IT and digital.
+niche:
+  name: uk-it-and-digital
+  cpv_prefixes:
+    - "72"      # IT services: consulting, software development, Internet and support
+    - "48"      # software packages and information systems
+    - "642"     # telecommunications services
+    - "3020"    # computer equipment and supplies
+    - "3021"    # data-processing machines (hardware)
+    - "3023"    # computer-related equipment
+    - "3223"    # radio transmission apparatus with reception apparatus
+    - "3225"    # mobile telephones
+    - "3240"    # networks
+    - "3241"    # local area network
+    - "3242"    # network equipment
+    - "3250"    # telecommunications equipment and supplies
+  cpv_exclude:
+    - "32234"   # CCTV cameras: physical security, not IT
+  min_value_gbp: 10000
+
+# Saved views are report filters, not pipeline boundaries.
+saved_views:
+  south-west:
+    description: Buyers in the South West (ITL1 UKK), from the buyer's address
+    buyer_regions: [UKK]

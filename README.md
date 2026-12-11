@@ -14,6 +14,19 @@ uv run pytest      # run tests
 uv run ruff check . && uv run ruff format --check .
 ```
 
+## Configuration
+
+- [`config/tender_radar.yaml`](config/tender_radar.yaml): what to track (the
+  niche of CPV codes and saved views). Committed; changes are reviewed PRs.
+- `TENDER_RADAR_*` environment variables, or a local `.env` file (copy
+  [`.env.example`](.env.example)): per-environment values and secrets.
+
+Check the effective configuration (secrets masked):
+
+```bash
+uv run python -m tender_radar.settings
+```
+
 ## Docs
 
 - Architecture decisions: [`docs/adr/`](docs/adr/)
