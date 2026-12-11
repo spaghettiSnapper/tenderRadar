@@ -1,0 +1,98 @@
+# CI for every pull request and every push to main.
+# Job names (python, terraform, workflow-lint) are the required status checks
+# in the protect-main ruleset, so rename them only together with the ruleset.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: the GITHUB_TOKEN can only read the repo. Jobs that need
+# more (for example id-token: write for Azure OIDC) ask for it themselves.
+permissions:
+  contents: read
+
+# A newer push to the same PR cancels the older, now-pointless run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      # --locked fails if uv.lock is out of date with pyproject.toml, the same
+      # way a dacpac deploy fails on drift instead of silently changing things.
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check --output-format=github .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Tests
+        run: uv run pytest
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The check always runs so it can be a required check from day one;
+      # until infra/ exists it just reports that there is nothing to check.
+      - name: Look for Terraform code
+        id: tf
+        run: |
+          if compgen -G "infra/**/*.tf" > /dev/null || compgen -G "infra/*.tf" > /dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No Terraform under infra/ yet; skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.tf.outputs.present == 'true'
+
+      - name: Format check
+        if: steps.tf.outputs.present == 'true'
+        run: terraform -chdir=infra fmt -check -recursive
+
+      # -backend=false: validate syntax and provider schemas without touching
+      # the remote state, so this job needs no Azure access at all.
+      - name: Validate
+        if: steps.tf.outputs.present == 'true'
+        run: |
+          terraform -chdir=infra init -backend=false -input=false
+          terraform -chdir=infra validate
+
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # actionlint catches broken expressions, bad job references and shell
+      # mistakes in workflow files before they reach main.
+      - name: Run actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+        run: |
+          bash <(curl -sSfL "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash") "${ACTIONLINT_VERSION}"
+          ./actionlint -color
