@@ -1,0 +1,29 @@
+# Routine version updates. Security updates are switched on separately in
+# Settings > Advanced Security and do not depend on this file.
+# Add terraform (directory /infra) and npm (the Evidence site) entries in the
+# PRs that create those folders: Dependabot errors on folders with no manifest.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/London
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/London
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
