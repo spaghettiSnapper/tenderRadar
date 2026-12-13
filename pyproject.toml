@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "UK public contract renewal radar and supplier health check"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "pyyaml>=6.0",
+]
 
 [dependency-groups]
 dev = [

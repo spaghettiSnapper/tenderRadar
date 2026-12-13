@@ -16,7 +16,11 @@ crash.log
 # Local config and secrets: never commit
 .env
 .env.*
+!.env.example
 *.local.yaml
+
+# Local bronze output
+data/
 
 # Editors and OS
 .vscode/
