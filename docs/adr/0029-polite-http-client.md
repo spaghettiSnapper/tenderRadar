@@ -43,7 +43,7 @@ really sleep.
 
 ## Consequences
 
-- Retry behaviour is visible in one 200-line module and fully unit-tested.
+- Retry behaviour is visible in one short module and fully unit-tested.
 - A slow source makes a run slower, never noisier. A day's incremental load
   is a handful of pages, so a 5-minute CF back-off is acceptable.
 - Companies House needs a token bucket (500 per 5 minutes) rather than a fixed
