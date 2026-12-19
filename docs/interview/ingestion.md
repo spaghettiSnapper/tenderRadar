@@ -21,3 +21,16 @@ Detail in ADR-0003 and ADR-0029.
 - **"How do you know how hard you hit a source?"** The client counts requests,
   retries, throttles and seconds waited; those numbers go into each run's
   manifest, so a change in the source's behaviour shows up in monitoring.
+- **"How do you make a load idempotent?"** Each run writes its pages to a
+  staging folder and swaps the whole partition in at the end, like a staging
+  table and `SWITCH PARTITION`. Rerunning a day replaces it completely, with no
+  duplicates and no stale pages, and a failed run leaves the last good
+  partition untouched.
+- **"What's in your bronze layer, exactly?"** The response bodies byte for
+  byte, gzipped with a fixed timestamp so identical data hashes identically,
+  plus a manifest per run. If a parser bug turns up later, silver is rebuilt
+  from bronze without calling the API again.
+- **"Tell me about a data trap you found."** On Find a Tender, filtering
+  `stages=planning,tender,award` returned zero releases with a 200, not an
+  error. Unfiltered calls return everything, including amendments and
+  terminations. So bronze takes everything and silver does the filtering.

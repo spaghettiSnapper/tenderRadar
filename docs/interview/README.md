@@ -9,7 +9,7 @@ something real to say.
 | CI/CD and cloud access | [ci-cd.md](ci-cd.md) | 0 |
 | Configuration and validation | [configuration.md](configuration.md) | 0 |
 | Product and business case | [product.md](product.md) | 0 |
-| Ingestion: APIs, paging, rate limits, idempotency | ingestion.md | 1 |
+| Ingestion: APIs, paging, rate limits, idempotency | [ingestion.md](ingestion.md) | 1 |
 | Infrastructure as code and Azure identity | infrastructure.md | 2 |
 | Data modelling: medallion and Kimball | data-modelling.md | 4 to 6 |
 | Data quality and entity resolution | data-quality.md | 4 to 5 |
