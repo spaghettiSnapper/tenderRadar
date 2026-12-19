@@ -1,0 +1,8 @@
+{
+    "timestamp": "2026-12-13T14:57:57Z",
+    "status": 400,
+    "error": "Bad Request",
+    "message": "'limit' must not exceed the maximum value",
+    "path": "/api/1.0/ocdsReleasePackages",
+    "exception": "Invalid argument"
+}

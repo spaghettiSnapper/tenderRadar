@@ -1,0 +1,33 @@
+{
+  "uri": "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?limit=2&updatedFrom=2026-12-12T00:00:00&updatedTo=2026-12-13T14:57:48",
+  "version": "1.1",
+  "extensions": [
+    "https://standard.open-contracting.org/profiles/eu/latest/en/extension.json",
+    "https://raw.githubusercontent.com/open-contracting-extensions/ocds_amendment_rationale_classifications_extension/master/extension.json"
+  ],
+  "publishedDate": "2026-12-13T13:14:27Z",
+  "publisher": {
+    "name": "Cabinet Office",
+    "scheme": "GB-GOR",
+    "uid": "D2",
+    "uri": "https://www.gov.uk/government/organisations/cabinet-office"
+  },
+  "license": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+  "publicationPolicy": "https://www.gov.uk/government/publications/open-contracting",
+  "releases": [
+    {
+      "ocid": "ocds-h6vhtk-07d121",
+      "id": "117882-2026",
+      "tag": [
+        "award",
+        "contract"
+      ],
+      "date": "2026-12-13T13:14:27Z",
+      "initiationType": "tender",
+      "language": "en"
+    }
+  ],
+  "links": {
+    "next": "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?limit=2&updatedFrom=2026-12-12T00:00:00&updatedTo=2026-12-13T14:57:48&cursor=dXBkYXRlZEZyb209MjAyNi0xMi0xMlQwMDowMDowMHx1cGRhdGVkVG89MjAyNi0xMi0xM1QxNDo1Nzo0OHxuZXh0Q3Vyc29yPTc2OTgxNw=="
+  }
+}
