@@ -9,8 +9,8 @@ list below is a plan; a note links once it exists.
 | --- | --- | --- | --- |
 | 01 | [CI/CD basics](01-ci-cd-basics.md) | 0 | Workflows, required checks, rulesets, environments, OIDC |
 | 02 | [Configuration and validation](02-configuration-and-validation.md) | 0 | Config split, Pydantic models as CHECK constraints, secrets |
-| 03 | HTTP clients that are polite | 1 | Pacing, retries, `Retry-After`, back-off, recorded test responses |
-| 04 | OCDS: releases, records and paging | 1 | Releases vs compiled records, cursors, the ocid |
+| 03 | [HTTP clients that are polite](03-polite-http-clients.md) | 1 | Pacing, retries, `Retry-After`, back-off, recorded test responses |
+| 04 | [OCDS: releases, records and paging](04-ocds-paging-and-bronze.md) | 1 | Releases vs compiled records, cursors, the ocid |
 | 05 | Incremental loads and idempotency | 1 | Watermarks with overlap, reruns without duplicates (MERGE thinking) |
 | 06 | The medallion architecture | 1 to 6 | Bronze, silver, gold; rebuildability; collect wide, refine narrow |
 | 07 | Terraform and remote state | 2 | Providers, state, plan and apply, the bootstrap layer |
