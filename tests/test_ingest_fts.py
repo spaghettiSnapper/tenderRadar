@@ -13,13 +13,8 @@ import pytest
 
 from tender_radar.bronze import LocalBronze, Partition, gzip_bytes
 from tender_radar.http_client import FIND_A_TENDER, PoliteClient, RequestRejected
-from tender_radar.ingest.fts import (
-    RELEASES_URL,
-    IngestError,
-    format_api_time,
-    ingest_releases,
-    yesterday_window,
-)
+from tender_radar.ingest.fts import RELEASES_URL, ingest_releases
+from tender_radar.ingest.ocds import IngestError, format_api_time, yesterday_window
 
 FIXTURE = Path(__file__).parent / "fixtures" / "http" / "fts_release_page.json"
 NOW = datetime(2026, 12, 19, 6, 0, tzinfo=UTC)
