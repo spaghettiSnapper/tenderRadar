@@ -26,7 +26,9 @@ def page(n_releases: int, next_cursor: str | None) -> bytes:
     """A page shaped like the recorded one, with n releases and an optional next link."""
     body = json.loads(FIXTURE.read_text(encoding="utf-8"))
     template = body["releases"][0]
-    body["releases"] = [template | {"id": f"r{i}"} for i in range(n_releases)]
+    body["releases"] = [
+        template | {"id": f"r{i}", "date": "2026-12-18T12:00:00Z"} for i in range(n_releases)
+    ]
     if next_cursor:
         body["links"] = {"next": f"{RELEASES_URL}?limit=2&cursor={next_cursor}"}
     else:
@@ -88,6 +90,7 @@ def test_follows_cursor_pages_and_writes_raw_bytes(bronze: LocalBronze) -> None:
     assert manifest["pages"] == 3
     assert manifest["releases"] == 5
     assert manifest["http"]["requests"] == 3
+    assert manifest["releases_outside_window"] == 0
     assert json.loads((folder / "manifest.json").read_text())["run_id"] == "run-1"
     assert (bronze.root / "_manifests/source=fts/endpoint=releases/run-1.json").exists()
     assert list((bronze.root / "_staging").iterdir()) == []
@@ -179,3 +182,14 @@ def test_helpers() -> None:
         format_api_time(datetime(2026, 12, 18, 9, 30, 15, 999, tzinfo=UTC))
         == "2026-12-18T09:30:15Z"
     )
+
+
+def test_releases_dated_outside_window_are_counted(bronze: LocalBronze) -> None:
+    # An API that ignores an unknown window parameter returns the latest
+    # notices instead; the manifest makes that visible.
+    body = json.loads(page(2, None))
+    body["releases"][1]["date"] = "2026-12-21T16:03:38Z"
+    client, _ = serve(json.dumps(body).encode())
+    manifest = run(client, bronze)
+    assert manifest["status"] == "succeeded"
+    assert manifest["releases_outside_window"] == 1

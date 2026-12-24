@@ -34,3 +34,13 @@ Detail in ADR-0003 and ADR-0029.
   `stages=planning,tender,award` returned zero releases with a 200, not an
   error. Unfiltered calls return everything, including amendments and
   terminations. So bronze takes everything and silver does the filtering.
+- **"How do you guard against an API quietly returning the wrong data?"**
+  Contracts Finder ignores parameters it doesn't know, so asking for
+  `updatedFrom` returns today's notices with a 200. I found that by checking
+  the dates of what came back. Now every run counts releases dated outside
+  the requested window and records it in the manifest, so a silent change
+  shows up as a number I can alert on.
+- **"Two sources with different quirks: how do you avoid duplicating code?"**
+  One paging loop, and each source is a small declarative definition: URL,
+  window parameter names and rate-limit policy. The quirks live in data, not
+  in copies of the loop.
