@@ -24,7 +24,7 @@ from typing import Any
 
 from tender_radar.bronze import LocalBronze
 from tender_radar.http_client import FIND_A_TENDER, PoliteClient
-from tender_radar.ingest.ocds import OcdsEndpoint, ingest_packages, run_cli
+from tender_radar.ingest.ocds import MAX_PAGE_SIZE, OcdsEndpoint, ingest_packages, run_cli
 
 FTS_RELEASES = OcdsEndpoint(
     source="fts",
@@ -42,10 +42,24 @@ def ingest_releases(
     bronze: LocalBronze,
     window_from: datetime,
     window_to: datetime,
-    **kwargs: Any,
+    *,
+    page_size: int = MAX_PAGE_SIZE,
+    max_pages: int = 10_000,
+    now: datetime | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Every FTS release updated in the window, into bronze. See `ingest_packages`."""
-    return ingest_packages(FTS_RELEASES, client, bronze, window_from, window_to, **kwargs)
+    return ingest_packages(
+        FTS_RELEASES,
+        client,
+        bronze,
+        window_from,
+        window_to,
+        page_size=page_size,
+        max_pages=max_pages,
+        now=now,
+        run_id=run_id,
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

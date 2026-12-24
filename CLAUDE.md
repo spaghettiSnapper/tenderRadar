@@ -27,7 +27,8 @@ means changing the `protect-main` ruleset too.
 
 - `src/tender_radar/`: the package. `settings.py` loads all configuration;
   `http_client.py` is the only way to call a source; `bronze.py` writes raw
-  pages; `ingest/` has one module per source.
+  pages; `ingest/ocds.py` is the shared paging loop and `ingest/` has one
+  small module per source.
 - `config/tender_radar.yaml`: what to track (the niche). Reviewed via PR.
 - `tests/`: pytest. Network calls are never made in tests; use recorded responses.
 - `docs/adr/NNNN-title.md`: decisions. Index in `docs/adr/README.md`.
