@@ -24,6 +24,7 @@ from __future__ import annotations
 import gzip
 import json
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -69,20 +70,33 @@ class LocalBronze:
         """Start writing a partition. Nothing is visible until `commit()`."""
         return PartitionWriter(self, partition, run_id)
 
+    def manifests_path(self, source: str, endpoint: str) -> Path:
+        return self.root / MANIFESTS_DIR / f"source={source}" / f"endpoint={endpoint}"
+
     def write_run_manifest(
         self, partition: Partition, run_id: str, manifest: dict[str, Any]
     ) -> Path:
         """Record a run, whatever its outcome, outside any data partition."""
-        folder = (
-            self.root
-            / MANIFESTS_DIR
-            / f"source={partition.source}"
-            / f"endpoint={partition.endpoint}"
-        )
+        folder = self.manifests_path(partition.source, partition.endpoint)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{run_id}.json"
         _write_json(path, manifest)
         return path
+
+    def run_manifests(self, source: str, endpoint: str) -> Iterator[tuple[Path, Any]]:
+        """Every recorded run for a source and endpoint, as (path, parsed JSON).
+
+        A file that cannot be read or parsed is yielded as (path, None), so the
+        caller decides whether to skip it; one corrupt file must not stop ingest.
+        """
+        folder = self.manifests_path(source, endpoint)
+        if not folder.is_dir():
+            return
+        for path in sorted(folder.glob("*.json")):
+            try:
+                yield path, json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                yield path, None
 
 
 class PartitionWriter:
