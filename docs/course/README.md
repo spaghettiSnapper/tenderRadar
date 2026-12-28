@@ -8,6 +8,7 @@ list below is a plan; a note links once it exists.
 | # | Topic | Build phase | Key ideas |
 | --- | --- | --- | --- |
 | 01 | [CI/CD basics](01-ci-cd-basics.md) | 0 | Workflows, required checks, rulesets, environments, OIDC |
+| 01b | [OIDC federation](01b-oidc-federation.md) | 0 | How GitHub signs in to Azure without a password, command by command |
 | 02 | [Configuration and validation](02-configuration-and-validation.md) | 0 | Config split, Pydantic models as CHECK constraints, secrets |
 | 03 | [HTTP clients that are polite](03-polite-http-clients.md) | 1 | Pacing, retries, `Retry-After`, back-off, recorded test responses |
 | 04 | [OCDS: releases, records and paging](04-ocds-paging-and-bronze.md) | 1 | Releases vs compiled records, cursors, the ocid |
