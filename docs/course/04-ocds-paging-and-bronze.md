@@ -38,6 +38,27 @@ stable and fast. The cursor here even decodes to something like
 Two guards in `ingest/fts.py`: follow next links only to the same endpoint,
 and stop if a cursor repeats, so a bug on their side can't make us loop.
 
+## Two sources, one loop
+
+Find a Tender and Contracts Finder serve the same OCDS shape, so
+`ingest/ocds.py` holds one paging loop and each source is a small
+`OcdsEndpoint`: its URL, its window parameters and its politeness policy.
+They differ in ways that matter:
+
+| | Find a Tender | Contracts Finder |
+| --- | --- | --- |
+| Window parameters | `updatedFrom` / `updatedTo` | `publishedFrom` / `publishedTo` (no updated filter) |
+| Bare date allowed | No, needs a time | Yes |
+| Rate-limit signal | 429 / 503 with `Retry-After` | 403, wait 5 minutes |
+| `stages=a,b,c` | Silently returns nothing | Works |
+
+**Unknown parameters are silently ignored.** Ask Contracts Finder for
+`updatedFrom` and you get a 200 with today's newest notices, not your window.
+T-SQL analogy: a typo in a `WHERE` column would fail to compile, but here it
+is as if the `WHERE` clause were quietly dropped. So every run counts releases
+dated outside the window (`releases_outside_window` in the manifest): a
+reconciliation check, like comparing row counts after a load.
+
 ## The bronze layer
 
 Bronze stores what the API sent, byte for byte, gzipped:
@@ -64,6 +85,7 @@ get one too, under `_manifests/`.
 
 ```bash
 uv run python -m tender_radar.ingest.fts --from 2026-12-18T12:00:00Z --to 2026-12-18T16:00:00Z
+uv run python -m tender_radar.ingest.cf --from 2026-12-18T00:00:00Z --to 2026-12-19T00:00:00Z
 zcat data/bronze/source=fts/endpoint=releases/ingest_date=*/page-0001.json.gz | head -c 600
 cat data/bronze/source=fts/endpoint=releases/ingest_date=*/manifest.json
 ```

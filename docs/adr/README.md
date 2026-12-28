@@ -41,3 +41,4 @@ ADRs 0001 to 0026 were transcribed from the decision log in the
 | [0028](0028-configuration-loading.md) | Load configuration as two strict Pydantic models, validated at start-up | Proposed |
 | [0029](0029-polite-http-client.md) | One polite HTTP client built on httpx, with per-source policies | Proposed |
 | [0030](0030-bronze-partition-swap.md) | Bronze pages are raw bytes, written to staging and swapped in per partition | Proposed |
+| [0031](0031-cf-published-window-and-window-check.md) | Read Contracts Finder by published window, and count releases dated outside the window | Proposed |

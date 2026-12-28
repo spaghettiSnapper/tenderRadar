@@ -95,6 +95,7 @@ def ingest_packages(
         "ingest_date": partition.ingest_date.isoformat(),
         "window_from": format_api_time(window_from),
         "window_to": format_api_time(window_to),
+        "window_params": [spec.from_param, spec.to_param],
         "started_at": started.isoformat(),
         "code_version": __version__,
         "status": "running",
@@ -114,6 +115,17 @@ def ingest_packages(
     manifest |= {"status": "succeeded", "finished_at": _now_iso()}
     manifest["partition"] = str(writer.commit(manifest))
     bronze.write_run_manifest(partition, run_id, manifest)
+    if counts.outside_window:
+        log.warning(
+            "%s ingest %s: %d of %d releases are dated outside the window; "
+            "check the API still honours %s/%s",
+            spec.source,
+            run_id,
+            counts.outside_window,
+            counts.releases,
+            spec.from_param,
+            spec.to_param,
+        )
     log.info(
         "%s ingest %s: %d releases in %d pages -> %s",
         spec.source,
@@ -128,6 +140,7 @@ def ingest_packages(
 @dataclass
 class _Counts:
     releases: int = 0
+    outside_window: int = 0
 
 
 def _fetch_pages(
@@ -160,6 +173,9 @@ def _fetch_pages(
 
         writer.write_page(response.content)  # the exact bytes received
         counts.releases += len(page_releases)
+        counts.outside_window += sum(
+            not _in_window(r, window_from, window_to) for r in page_releases
+        )
 
         next_url = (body.get("links") or {}).get("next")
         if not next_url or not page_releases:
@@ -171,13 +187,29 @@ def _fetch_pages(
         url, params = next_url, None  # the next link already carries every parameter
 
 
+def _in_window(release: Any, window_from: datetime, window_to: datetime) -> bool:
+    """True if the release's date falls in the window (or cannot be read).
+
+    APIs silently ignore parameters they do not know, so a renamed window
+    parameter would return the latest notices instead of our window. Counting
+    releases dated outside the window makes that visible in the manifest.
+    """
+    try:
+        dated = datetime.fromisoformat(str(release["date"]))
+    except (KeyError, TypeError, ValueError):
+        return True
+    if dated.tzinfo is None:
+        dated = dated.replace(tzinfo=UTC)
+    return window_from <= dated <= window_to
+
+
 def _check_next_url(spec: OcdsEndpoint, next_url: str, seen: set[str]) -> None:
     """Only follow links back to the same API endpoint, and never loop."""
     expected = urlsplit(spec.url)
     actual = urlsplit(next_url)
-    if (actual.scheme, actual.netloc, actual.path) != (
+    if (actual.scheme, actual.netloc.lower(), actual.path) != (
         expected.scheme,
-        expected.netloc,
+        expected.netloc.lower(),
         expected.path,
     ):
         raise IngestError(f"refusing to follow next link to another endpoint: {next_url}")
@@ -191,6 +223,7 @@ def _totals(
     return {
         "pages": writer.pages,
         "releases": counts.releases if succeeded else None,
+        "releases_outside_window": counts.outside_window,
         "bytes_raw": writer.bytes_raw,
         "bytes_stored": writer.bytes_stored,
         "http": asdict(client.stats),
