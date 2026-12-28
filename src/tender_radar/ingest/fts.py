@@ -1,6 +1,6 @@
 """Find a Tender: page OCDS release packages for a time window into bronze.
 
-    uv run python -m tender_radar.ingest.fts                      # incremental: from the last good run (ADR-0032)
+    uv run python -m tender_radar.ingest.fts   # incremental, from the last good run
     uv run python -m tender_radar.ingest.fts --from 2026-12-18T00:00:00Z --to 2026-12-19T00:00:00Z
 
 Facts checked against the live API on 19 December 2026:
