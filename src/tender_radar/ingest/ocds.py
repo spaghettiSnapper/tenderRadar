@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import secrets
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -21,6 +22,7 @@ from urllib.parse import urlsplit
 from tender_radar import __version__
 from tender_radar.bronze import LocalBronze, Partition, PartitionWriter
 from tender_radar.http_client import PoliteClient, SourceError, SourcePolicy
+from tender_radar.ingest.watermark import DEFAULT_OVERLAP, CatchUpTooLarge, incremental_window
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +71,7 @@ def ingest_packages(
     max_pages: int = 10_000,
     now: datetime | None = None,
     run_id: str | None = None,
+    extra_manifest: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fetch every release in [window_from, window_to) into one bronze partition.
 
@@ -99,6 +102,7 @@ def ingest_packages(
         "started_at": started.isoformat(),
         "code_version": __version__,
         "status": "running",
+        **(extra_manifest or {}),
     }
 
     try:
@@ -135,6 +139,46 @@ def ingest_packages(
         manifest["partition"],
     )
     return manifest
+
+
+def ingest_incremental(
+    spec: OcdsEndpoint,
+    client: PoliteClient,
+    bronze: LocalBronze,
+    *,
+    now: datetime | None = None,
+    page_size: int = MAX_PAGE_SIZE,
+    overlap: timedelta = DEFAULT_OVERLAP,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """Ingest from the last good run's high-water mark minus the overlap, up to now."""
+    now = now or datetime.now(UTC)
+    planned = incremental_window(bronze, spec.source, spec.endpoint, now, overlap=overlap)
+    log.info(
+        "%s: %s window %s to %s (high-water mark %s)",
+        spec.source,
+        planned.mode,
+        format_api_time(planned.window_from),
+        format_api_time(planned.window_to),
+        format_api_time(planned.high_water_mark) if planned.high_water_mark else "none",
+    )
+    return ingest_packages(
+        spec,
+        client,
+        bronze,
+        planned.window_from,
+        planned.window_to,
+        page_size=page_size,
+        now=now,
+        run_id=run_id,
+        extra_manifest={
+            "window_mode": planned.mode,
+            "high_water_mark_before": (
+                format_api_time(planned.high_water_mark) if planned.high_water_mark else None
+            ),
+            "overlap_hours": overlap.total_seconds() / 3600,
+        },
+    )
 
 
 @dataclass
@@ -240,7 +284,11 @@ def _parse_time(value: str) -> datetime:
 
 
 def run_cli(spec: OcdsEndpoint, description: str, argv: list[str] | None = None) -> None:
-    """Command line for one source: ingest a window (default yesterday, UTC)."""
+    """Command line for one source.
+
+    With no window it runs incrementally from the last good run (ADR-0032);
+    `--from` and `--to` together run an explicit window instead.
+    """
     from tender_radar.settings import ConfigError, load_settings
 
     parser = argparse.ArgumentParser(description=description)
@@ -248,6 +296,8 @@ def run_cli(spec: OcdsEndpoint, description: str, argv: list[str] | None = None)
     parser.add_argument("--to", dest="window_to", type=_parse_time, help="ISO time, UTC")
     parser.add_argument("--page-size", type=int, default=MAX_PAGE_SIZE)
     args = parser.parse_args(argv)
+    if (args.window_from is None) != (args.window_to is None):
+        parser.error("give both --from and --to, or neither for an incremental run")
 
     try:
         settings = load_settings()
@@ -256,16 +306,21 @@ def run_cli(spec: OcdsEndpoint, description: str, argv: list[str] | None = None)
     logging.basicConfig(level=settings.runtime.log_level, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is too chatty
 
-    default_from, default_to = yesterday_window(datetime.now(UTC).date())
-    window_from = args.window_from or default_from
-    window_to = args.window_to or default_to
-
     bronze = LocalBronze(settings.runtime.bronze_root)
     with PoliteClient(spec.policy) as client:
         try:
-            manifest = ingest_packages(
-                spec, client, bronze, window_from, window_to, page_size=args.page_size
-            )
-        except (SourceError, IngestError) as exc:
+            if args.window_from is None:
+                manifest = ingest_incremental(spec, client, bronze, page_size=args.page_size)
+            else:
+                manifest = ingest_packages(
+                    spec,
+                    client,
+                    bronze,
+                    args.window_from,
+                    args.window_to,
+                    page_size=args.page_size,
+                    extra_manifest={"window_mode": "explicit"},
+                )
+        except (SourceError, IngestError, CatchUpTooLarge) as exc:
             raise SystemExit(f"{spec.source} ingest failed: {exc}") from None
     print(json.dumps(manifest, indent=2))

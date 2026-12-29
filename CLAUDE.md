@@ -17,6 +17,7 @@ uv sync                                   # install
 uv run pytest                             # tests
 uv run ruff check . && uv run ruff format --check .
 uv run python -m tender_radar.settings    # print validated config
+uv run python -m tender_radar.ingest.fts  # incremental ingest to local bronze (also .cf)
 ```
 
 CI runs the same checks. The required checks are the job names `python`,
