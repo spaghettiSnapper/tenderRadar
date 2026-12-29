@@ -149,16 +149,16 @@ params = {"limit": page_size, spec.from_param: ..., spec.to_param: ...}
 seen_urls = set()
 
 while True:
-    response = client.get(url, params)            # 1
-    body = json.loads(response.content)           # 2
-    writer.write_page(response.content)           # 3
+    response = client.get(url, params)  # 1
+    body = json.loads(response.content)  # 2
+    writer.write_page(response.content)  # 3
 
-    next_url = (body.get("links") or {}).get("next")   # 4
+    next_url = (body.get("links") or {}).get("next")  # 4
     if not next_url or not page_releases:
         return
-    _check_next_url(spec, next_url, seen_urls)    # 5
+    _check_next_url(spec, next_url, seen_urls)  # 5
     seen_urls.add(next_url)
-    url, params = next_url, None                  # 6
+    url, params = next_url, None  # 6
 ```
 
 1. **Ask.** `client` is the `PoliteClient`, so pacing and retries have already
