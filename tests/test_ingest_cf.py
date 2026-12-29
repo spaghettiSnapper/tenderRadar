@@ -72,7 +72,7 @@ def test_uses_published_window_and_follows_recorded_next_link(bronze: LocalBronz
     assert "updatedFrom" not in params  # CF silently ignores it
     assert str(seen[1].url) == json.loads(recorded_page())["links"]["next"]
 
-    folder = bronze.partition_path(Partition("cf", "releases", date(2026, 12, 21)))
+    folder = bronze.run_path(Partition("cf", "releases", date(2026, 12, 21)), "cf-1")
     pages = sorted(folder.glob("page-*.json.gz"))
     assert gzip.decompress(pages[0].read_bytes()) == recorded_page()
     assert manifest["releases"] == 4
@@ -100,5 +100,5 @@ def test_bad_request_reports_cf_message_and_writes_nothing(bronze: LocalBronze) 
 def test_cf_and_fts_partitions_live_side_by_side(bronze: LocalBronze) -> None:
     client, _, _ = serve(httpx.Response(200, content=last_page()))
     ingest_releases(client, bronze, *WINDOW, now=NOW, run_id="cf-4")
-    assert (bronze.root / "source=cf/endpoint=releases/ingest_date=2026-12-21").is_dir()
+    assert (bronze.root / "source=cf/endpoint=releases/ingest_date=2026-12-21/run_id=cf-4").is_dir()
     assert not (bronze.root / "source=fts").exists()

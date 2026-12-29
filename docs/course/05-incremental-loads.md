@@ -32,8 +32,22 @@ The repeats are harmless because every layer is idempotent:
 
 | Layer | How a repeat is absorbed | T-SQL equivalent |
 | --- | --- | --- |
-| Bronze | A rerun on the same day replaces that day's partition (staging and swap) | `TRUNCATE` + reload of one partition via `SWITCH` |
+| Bronze | Nothing is removed: each run adds its own `run_id=` folder (ADR-0033) | An append-only staging table that keeps every load |
 | Silver (phase 4) | `MERGE` on (source, release id) | `MERGE ... WHEN MATCHED THEN UPDATE WHEN NOT MATCHED THEN INSERT` |
+
+## A bug worth learning from
+
+The first version replaced a day's bronze partition on every rerun, which
+looked idempotent. But windows depend on the mark, and the mark moves after
+each run. A catch-up run stored five days; a rerun an hour later asked for
+only one day (planned from the new mark) and replaced the partition: four
+days gone, and never fetched again. T-SQL analogy: a `TRUNCATE` + reload whose
+`WHERE` clause depends on a control table that the previous load just
+updated.
+
+The fix (ADR-0033) is the standard bronze contract: **append-only**. Every
+run keeps its own folder, and de-duplication happens once, in silver's
+`MERGE`. Idempotency is a property of the whole pipeline, not of each write.
 
 ## Guard rails
 

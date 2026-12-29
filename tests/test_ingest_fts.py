@@ -76,8 +76,10 @@ def test_follows_cursor_pages_and_writes_raw_bytes(bronze: LocalBronze) -> None:
     assert seen[1].url.params["cursor"] == "c1"
     assert seen[2].url.params["cursor"] == "c2"
 
-    folder = bronze.partition_path(PARTITION)
-    assert folder.as_posix().endswith("source=fts/endpoint=releases/ingest_date=2026-12-19")
+    folder = bronze.run_path(PARTITION, "run-1")
+    assert folder.as_posix().endswith(
+        "source=fts/endpoint=releases/ingest_date=2026-12-19/run_id=run-1"
+    )
     stored = sorted(folder.glob("page-*.json.gz"))
     assert [p.name for p in stored] == [
         "page-0001.json.gz",
@@ -104,19 +106,29 @@ def test_empty_window_still_records_the_page(bronze: LocalBronze) -> None:
     assert manifest["pages"] == 1
 
 
-def test_rerun_replaces_the_whole_partition(bronze: LocalBronze) -> None:
+def test_rerun_adds_a_run_folder_and_keeps_the_first(bronze: LocalBronze) -> None:
     client, _ = serve(page(2, "a"), page(2, "b"), page(2, None))
     run(client, bronze, run_id="run-1")
 
     client, _ = serve(page(2, None))  # the rerun finds fewer pages
     run(client, bronze, run_id="run-2")
 
-    folder = bronze.partition_path(PARTITION)
-    assert [p.name for p in sorted(folder.glob("page-*"))] == ["page-0001.json.gz"]
-    assert json.loads((folder / "manifest.json").read_text())["run_id"] == "run-2"
+    # Bronze is append-only (ADR-0033): both runs are kept, nothing is replaced.
+    first, second = bronze.run_path(PARTITION, "run-1"), bronze.run_path(PARTITION, "run-2")
+    assert len(list(first.glob("page-*"))) == 3
+    assert len(list(second.glob("page-*"))) == 1
+    assert json.loads((second / "manifest.json").read_text())["run_id"] == "run-2"
 
 
-def test_failure_keeps_previous_partition_and_records_failed_run(bronze: LocalBronze) -> None:
+def test_a_run_id_cannot_write_twice(bronze: LocalBronze) -> None:
+    client, _ = serve(page(1, None))
+    run(client, bronze, run_id="same")
+    client, _ = serve(page(1, None))
+    with pytest.raises(FileExistsError):
+        run(client, bronze, run_id="same")
+
+
+def test_failure_keeps_earlier_runs_and_records_failed_run(bronze: LocalBronze) -> None:
     client, _ = serve(page(2, None))
     run(client, bronze, run_id="good")
 
@@ -125,8 +137,8 @@ def test_failure_keeps_previous_partition_and_records_failed_run(bronze: LocalBr
     with pytest.raises(RequestRejected, match="correct format"):
         run(client, bronze, run_id="bad")
 
-    folder = bronze.partition_path(PARTITION)
-    assert json.loads((folder / "manifest.json").read_text())["run_id"] == "good"
+    runs = sorted(p.name for p in bronze.partition_path(PARTITION).iterdir())
+    assert runs == ["run_id=good"]  # the failed run left no folder
     failed = json.loads(
         (bronze.root / "_manifests/source=fts/endpoint=releases/bad.json").read_text()
     )

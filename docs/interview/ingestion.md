@@ -21,11 +21,10 @@ Detail in ADR-0003 and ADR-0029.
 - **"How do you know how hard you hit a source?"** The client counts requests,
   retries, throttles and seconds waited; those numbers go into each run's
   manifest, so a change in the source's behaviour shows up in monitoring.
-- **"How do you make a load idempotent?"** Each run writes its pages to a
-  staging folder and swaps the whole partition in at the end, like a staging
-  table and `SWITCH PARTITION`. Rerunning a day replaces it completely, with no
-  duplicates and no stale pages, and a failed run leaves the last good
-  partition untouched.
+- **"How do you make a load idempotent?"** End to end, not per write. Bronze
+  is append-only: each run lands in its own folder via staging and one rename,
+  so nothing is ever replaced or half-written. Silver MERGEs on source and
+  release id, so repeated releases from overlaps or reruns collapse there.
 - **"What's in your bronze layer, exactly?"** The response bodies byte for
   byte, gzipped with a fixed timestamp so identical data hashes identically,
   plus a manifest per run. If a parser bug turns up later, silver is rebuilt
@@ -51,5 +50,12 @@ Detail in ADR-0003 and ADR-0029.
   day heals itself on the next run.
 - **"Doesn't the overlap create duplicates?"** In bronze, yes, across days,
   and that's deliberate: bronze is the raw record. Silver MERGEs on source and
-  release id, so the duplicates collapse there. Within a day, a rerun replaces
-  the partition, and a test proves two runs leave one copy.
+  release id, so the duplicates collapse there. I learned that the hard way:
+  an earlier version replaced the day's partition on rerun, and a rerun after
+  a catch-up quietly dropped four days (ADR-0033).
+- **"Tell me about a bug you caused."** Two decisions that were each fine
+  combined badly: reruns replaced the day's bronze partition, and each run's
+  window was planned from the previous run's mark. A catch-up followed by a
+  rerun asked for one day and replaced five. The test missed it because the
+  fake API ignored the window. I fixed it by making bronze append-only, and
+  added a fake API that honours the window so the test reproduces it.

@@ -1,21 +1,24 @@
-"""Bronze: raw API pages, stored exactly as received (ADR-0006, ADR-0030).
+"""Bronze: raw API pages, stored exactly as received (ADR-0006, ADR-0030, ADR-0033).
 
 Layout under the bronze root:
 
-    source=fts/endpoint=releases/ingest_date=2026-12-19/
+    source=fts/endpoint=releases/ingest_date=2026-12-29/run_id=20261229T060012Z-a1b2c3/
         page-0001.json.gz
         page-0002.json.gz
         manifest.json
     _manifests/source=fts/endpoint=releases/<run_id>.json   (every run, pass or fail)
     _staging/<run_id>/...                                   (only while a run is writing)
 
-A run writes into its own staging folder and only replaces the live partition
-when every page is safely written. So a failed run never leaves a half-written
-partition, and rerunning a day replaces that day's pages completely: no
-duplicates, no stale pages left over from a longer earlier run.
+Bronze is append-only. Each successful run gets its own `run_id=` folder,
+which is never replaced or deleted. A run writes into staging first and moves
+the finished folder into place in one rename, so readers never see a
+half-written run, and a failed run leaves nothing behind but its manifest.
+
+Two runs can return the same release (the 1-day overlap, or a rerun). That is
+expected: silver MERGEs on (source, release id), so the copies collapse there.
 
 This is the local-disk version. ADLS Gen2 with a hierarchical namespace
-supports the same directory renames, so the Azure writer (phase 2) keeps the
+supports the same directory rename, so the Azure writer (phase 2) keeps the
 same pattern.
 """
 
@@ -32,7 +35,6 @@ from typing import Any
 
 MANIFESTS_DIR = "_manifests"
 STAGING_DIR = "_staging"
-TRASH_DIR = "_trash"
 
 
 @dataclass(frozen=True)
@@ -64,10 +66,14 @@ class LocalBronze:
         self.root = root
 
     def partition_path(self, partition: Partition) -> Path:
+        """The day's folder, holding one `run_id=` folder per successful run."""
         return self.root / partition.relpath
 
+    def run_path(self, partition: Partition, run_id: str) -> Path:
+        return self.partition_path(partition) / f"run_id={run_id}"
+
     def begin(self, partition: Partition, run_id: str) -> PartitionWriter:
-        """Start writing a partition. Nothing is visible until `commit()`."""
+        """Start writing one run's pages. Nothing is visible until `commit()`."""
         return PartitionWriter(self, partition, run_id)
 
     def manifests_path(self, source: str, endpoint: str) -> Path:
@@ -100,15 +106,16 @@ class LocalBronze:
 
 
 class PartitionWriter:
-    """Writes one run's pages to staging, then swaps them in as the partition."""
+    """Writes one run's pages to staging, then moves them into place in one step."""
 
     def __init__(self, bronze: LocalBronze, partition: Partition, run_id: str) -> None:
         self.bronze = bronze
         self.partition = partition
         self.run_id = run_id
         self.staging = bronze.root / STAGING_DIR / run_id / partition.relpath
-        if self.staging.exists():
-            raise FileExistsError(f"staging folder already exists for run {run_id}")
+        self.final = bronze.run_path(partition, run_id)
+        if self.staging.exists() or self.final.exists():
+            raise FileExistsError(f"run {run_id} has already written to bronze")
         self.staging.mkdir(parents=True)
         self.pages = 0
         self.bytes_raw = 0
@@ -125,22 +132,15 @@ class PartitionWriter:
         return path
 
     def commit(self, manifest: dict[str, Any]) -> Path:
-        """Add the manifest and replace the live partition with this run's pages."""
+        """Add the manifest and move this run's folder into bronze. Nothing is replaced."""
         _write_json(self.staging / "manifest.json", manifest)
-        final = self.bronze.partition_path(self.partition)
-        final.parent.mkdir(parents=True, exist_ok=True)
-
-        trash = self.bronze.root / TRASH_DIR / self.run_id
-        if final.exists():
-            trash.parent.mkdir(parents=True, exist_ok=True)
-            final.rename(trash)  # move the old partition aside in one step
-        self.staging.rename(final)  # then put the new one in place
-        shutil.rmtree(trash, ignore_errors=True)
+        self.final.parent.mkdir(parents=True, exist_ok=True)
+        self.staging.rename(self.final)  # one step: readers see all of the run or none
         self._remove_staging_root()
-        return final
+        return self.final
 
     def abort(self) -> None:
-        """Throw away this run's pages. The live partition is untouched."""
+        """Throw away this run's pages. Earlier runs are untouched."""
         self._remove_staging_root()
 
     def _remove_staging_root(self) -> None:

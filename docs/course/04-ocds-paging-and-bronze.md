@@ -16,7 +16,7 @@ Contents:
 [5 Two sources, one loop](#5-two-sources-one-loop) ·
 [6 Did we get what we asked for?](#6-did-we-get-what-we-asked-for) ·
 [7 Bronze](#7-bronze-keep-exactly-what-was-sent) ·
-[8 Staging and swap](#8-staging-and-swap) ·
+[8 All of a run, or none of it](#8-all-of-a-run-or-none-of-it) ·
 [9 The manifest](#9-the-manifest) ·
 [10 When it fails](#10-when-it-fails) ·
 [11 Try it](#11-try-it) ·
@@ -269,9 +269,10 @@ two files tells you whether the *data* changed.
 ```
 data/bronze/
   source=cf/endpoint=releases/ingest_date=2026-12-29/
-      page-0001.json.gz      65 KB
-      page-0002.json.gz      36 KB
-      manifest.json
+      run_id=20261229T115538Z-030736/
+          page-0001.json.gz      65 KB
+          page-0002.json.gz      36 KB
+          manifest.json
   _manifests/source=cf/endpoint=releases/
       20261229T115538Z-030736.json
 ```
@@ -285,43 +286,68 @@ a partition function.
 published. This run fetched releases from 18 December, and they are filed
 under 29 December.
 
-## 8. Staging and swap
+`run_id` is the start time plus a few random characters, so every run has its
+own folder. The next section explains why that matters.
 
-What if the run fails on page 2? Writing straight into the partition would
-leave new page 1 beside yesterday's attempt at page 2, with nothing to say so.
-We have no transaction, so we build something close to one:
+## 8. All of a run, or none of it
+
+Two things can go wrong when writing files, and each has its own answer.
+
+### A run that fails halfway: staging, then one move
+
+Suppose the run fails on page 2. If pages were written straight into bronze, a
+reader would find page 1 and have no way to know that more was meant to
+follow. We have no transaction, so we build something close to one:
 
 ```
-1. Write every page to     _staging/<run_id>/...      nobody reads this
+1. Write every page to   _staging/<run_id>/...     nobody reads this
 2. All pages written?
-     no  → delete staging, leave the partition alone
-     yes → move the old partition aside
-           move the staging folder into its place
-           delete the old one
+     no  → delete the staging folder
+     yes → rename it to  .../ingest_date=<today>/run_id=<run_id>/
 ```
 
-It is the pattern you would use for a big table load: fill a staging table,
-then `ALTER TABLE ... SWITCH PARTITION`. The slow, fragile work happens out of
-sight. The change that readers see is a rename, which is nearly instant.
+The rename is a single step, so readers see the whole run or nothing. It does
+the job of `COMMIT`: the slow, fragile work happens out of sight, and the
+visible change is instant.
 
-Following a partition that already holds 5 pages:
+### A second run on the same day: add, never replace
 
-| The rerun | Partition afterwards |
-| --- | --- |
-| Succeeds with 5 pages | The 5 new pages |
-| Succeeds with 3 pages | The 3 new pages. Old pages 4 and 5 are gone |
-| Fails after 2 pages | The 5 old pages, untouched |
+Bronze is **append-only**. A rerun gets a new `run_id=` folder beside the
+first, and nothing that was stored is ever overwritten or deleted.
 
-The whole folder is replaced, never merged. That is what stops duplicates: ten
-reruns leave one copy. A load you can repeat with the same result is called
-**idempotent**.
+| This morning | This afternoon | Bronze for today |
+| --- | --- | --- |
+| 5 pages stored | Succeeds with 3 pages | Two folders: 5 pages and 3 pages |
+| 5 pages stored | Fails after 2 pages | One folder: the 5 pages |
 
-**A known gap (29 December 2026).** Replacing the partition is only safe if
-the rerun covers at least the same window. The next daily run works out a
-fresh window from the last success, so a second run on the same day can cover
-less time than the first, and replace more data than it brings. It matters
-most after a gap of several days. A fix is being worked on separately. Until
-then, avoid a second run on a day that followed a gap.
+So the same release can be in bronze twice. That is deliberate. Bronze answers
+"what did the source send us, and when?", and if it sent something twice, that
+is the true answer. Silver, planned for phase 4, answers "what releases are
+there?" by using `MERGE` on source and release ID, which leaves one row each.
+
+T-SQL analogy: an insert-only landing table with a `LoadId` column, and a
+`MERGE` from there into the clean table.
+
+### Why not replace the day's data instead?
+
+We did at first. A rerun swapped the day's whole folder for the new one, like
+`ALTER TABLE ... SWITCH PARTITION`. There were no duplicates and it looked
+tidier. It could also lose data. We caught it in a test, not in real use:
+
+1. Ingest is off from 22 to 24 December. On the 25th, a catch-up run fetches
+   five days and stores them under 25 December.
+2. An hour later someone runs it again. The window is worked out from the last
+   success, which is now an hour old, so this run asks for about one day.
+3. It succeeds, and replaces five days of data with one.
+
+The missing days would never be fetched again, because as far as the pipeline
+knew, they had been loaded. Replacing is only safe if the new data covers at
+least as much as the old, and nothing guaranteed that. Appending needs no such
+promise (ADR-0033).
+
+A pipeline is **idempotent** if repeating a run gives the same result. Here
+that is true of bronze and silver together: bronze gains a folder, and silver
+ends up with the same rows.
 
 ## 9. The manifest
 
@@ -344,9 +370,9 @@ table, `etl.RunLog`. From our run, shortened:
 }
 ```
 
-There are two copies. The one inside the partition describes the data beside
+There are two copies. The one inside the run's folder describes the data beside
 it. The one in `_manifests/` is a history of every run **including failures**,
-which have no partition to sit in. The incremental load reads that history to
+which leave nothing else behind. The incremental load reads that history to
 decide where to start next.
 
 ## 10. When it fails
@@ -360,12 +386,12 @@ decide where to start next.
 | `stopped after N pages; is the window too wide?` | The `max_pages` limit | Use a shorter window |
 | A warning about releases `dated outside the window` | The run succeeded, but see section 6 | Check the count in the manifest |
 
-In every error case the partition is left as it was, and a failed manifest is
-written.
+In every error case the staging folder is deleted, earlier runs are untouched,
+and a failed manifest is written.
 
 ## 11. Try it
 
-Use a separate folder, so you don't replace your real data:
+Use a separate folder, to keep the demo apart from your real data:
 
 ```bash
 export TENDER_RADAR_BRONZE_ROOT=/tmp/bronze-demo
@@ -379,30 +405,31 @@ find /tmp/bronze-demo -type f
 Look inside a page, and find the procurement that was updated twice:
 
 ```bash
-zcat /tmp/bronze-demo/source=cf/endpoint=releases/ingest_date=*/page-*.json.gz \
+zcat /tmp/bronze-demo/source=cf/endpoint=releases/ingest_date=*/run_id=*/page-*.json.gz \
   | jq -r '.releases[] | select(.ocid | startswith("ocds-b5fd17-be8364da")) | [.date, .tag[0], .id] | @tsv'
 ```
 
 Now predict before you run:
 
-1. Run the same command for only the morning, `--to 2026-12-18T12:00:00Z`. How
-   many pages will be in the partition: more, fewer or the same? What happens
-   to the afternoon's releases?
-2. How many files will be in `_manifests/` afterwards?
+1. Run the same command again for only the morning, `--to
+   2026-12-18T12:00:00Z`. How many `run_id=` folders are there now, and are the
+   afternoon's releases still in bronze?
+2. Repeat the `zcat` command. How many rows does it print this time?
 
 <details>
 <summary>Answers</summary>
 
-1. Fewer: one page, holding the morning's 49 releases. The whole partition was
-   replaced, so the afternoon's releases are gone from it. You have just seen
-   the known gap from section 8 on a small scale.
-2. Two. Every run is on record, even though only one partition is left.
+1. Two. The first folder still holds all 149 releases, afternoon included. The
+   second holds the morning's 49.
+2. Four. Both updates were published before noon, so each is now in both
+   folders: same ocid, same id, stored twice. These are true duplicates, and
+   the ones silver's `MERGE` will remove.
 </details>
 
 Then `unset TENDER_RADAR_BRONZE_ROOT`. The tests worth reading alongside this
-are `test_rerun_replaces_the_whole_partition` and
-`test_failure_keeps_previous_partition_and_records_failed_run` in
-`tests/test_ingest_fts.py`.
+are `test_failure_keeps_earlier_runs_and_records_failed_run` in
+`tests/test_ingest_fts.py`, and
+`test_same_day_rerun_after_catch_up_loses_nothing` in `tests/test_watermark.py`.
 
 ## 12. Check yourself
 
@@ -438,8 +465,8 @@ not that it answered our question.
 <details>
 <summary>5. A run fails on page 2 of 2. What is left on disk?</summary>
 
-The partition exactly as it was before, no staging folder, and one new failed
-manifest in `_manifests/`.
+Everything from earlier runs, no staging folder, and one new failed manifest
+in `_manifests/`.
 </details>
 
 ## Sources
@@ -448,5 +475,6 @@ manifest in `_manifests/`.
 - API behaviour: checked against the live services on 19 and 21 December 2026,
   recorded in [ADR-0030](../adr/0030-bronze-partition-swap.md) and
   [ADR-0031](../adr/0031-cf-published-window-and-window-check.md)
+- Append-only bronze: [ADR-0033](../adr/0033-append-only-bronze-run-folders.md)
 - Also: [ADR-0006](../adr/0006-bronze-raw-json-adls.md) (bronze) and
   [ADR-0016](../adr/0016-keep-every-ocds-release.md) (keep every release)
