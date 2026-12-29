@@ -1,6 +1,6 @@
 # ADR-0030: Bronze pages are raw bytes, written to staging and swapped in per partition
 
-- Status: Proposed
+- Status: Proposed; decision 3 superseded by ADR-0033 (append-only run folders)
 - Date: 2026-12-19
 - Deciders: David
 

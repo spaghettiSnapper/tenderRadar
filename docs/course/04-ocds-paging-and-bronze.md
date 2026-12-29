@@ -64,7 +64,7 @@ reconciliation check, like comparing row counts after a load.
 Bronze stores what the API sent, byte for byte, gzipped:
 
 ```
-bronze/source=fts/endpoint=releases/ingest_date=2026-12-19/page-0001.json.gz
+bronze/source=fts/endpoint=releases/ingest_date=2026-12-19/run_id=20261219T060012Z-a1b2c3/page-0001.json.gz
 ```
 
 The `key=value` folder names are **Hive-style partitions**: tools such as
@@ -72,10 +72,12 @@ Spark, DuckDB and Synapse read them as columns and can skip folders. Think of
 them as a partitioned table's partition function, where the folder is the
 partition.
 
-**Staging and swap.** A run writes to `_staging/<run_id>/`, then swaps the
-finished folder into place. T-SQL analogy: loading a staging table and using
-`ALTER TABLE ... SWITCH PARTITION`, so readers never see a half-loaded
-partition and a failed load leaves the old data alone.
+**Staging, then one move.** A run writes to `_staging/<run_id>/`, then moves
+the finished folder to `ingest_date=.../run_id=<run_id>/` in one rename.
+Readers never see a half-written run, and a failed run leaves nothing behind.
+Bronze is **append-only**: a rerun adds another `run_id=` folder and never
+replaces an earlier one (ADR-0033). T-SQL analogy: an insert-only landing
+table; de-duplication waits for the `MERGE` into silver.
 
 **The run manifest** is the batch control table: one JSON document per run
 with the window, pages, releases, bytes, HTTP stats and outcome. Failed runs
@@ -86,8 +88,8 @@ get one too, under `_manifests/`.
 ```bash
 uv run python -m tender_radar.ingest.fts --from 2026-12-18T12:00:00Z --to 2026-12-18T16:00:00Z
 uv run python -m tender_radar.ingest.cf --from 2026-12-18T00:00:00Z --to 2026-12-19T00:00:00Z
-zcat data/bronze/source=fts/endpoint=releases/ingest_date=*/page-0001.json.gz | head -c 600
-cat data/bronze/source=fts/endpoint=releases/ingest_date=*/manifest.json
+zcat data/bronze/source=fts/endpoint=releases/ingest_date=*/run_id=*/page-0001.json.gz | head -c 600
+cat data/bronze/source=fts/endpoint=releases/ingest_date=*/run_id=*/manifest.json
 ```
 
-Run it twice and check that the partition is replaced, not duplicated.
+Run it twice and check that you get a second `run_id=` folder and the first is untouched.

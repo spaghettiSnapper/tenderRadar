@@ -11,7 +11,7 @@ import pytest
 from tender_radar.bronze import LocalBronze, Partition
 from tender_radar.http_client import PoliteClient, RequestRejected
 from tender_radar.ingest.fts import FTS_RELEASES
-from tender_radar.ingest.ocds import ingest_incremental
+from tender_radar.ingest.ocds import ingest_incremental, ingest_packages
 from tender_radar.ingest.watermark import (
     CatchUpTooLarge,
     plan_window,
@@ -51,7 +51,7 @@ def bronze(tmp_path: Path) -> LocalBronze:
 def stored_release_ids(bronze: LocalBronze, when: datetime) -> list[str]:
     folder = bronze.partition_path(Partition("fts", "releases", when.date()))
     ids: list[str] = []
-    for path in sorted(folder.glob("page-*.json.gz")):
+    for path in sorted(folder.glob("run_id=*/page-*.json.gz")):
         ids += [r["id"] for r in json.loads(gzip.decompress(path.read_bytes()))["releases"]]
     return ids
 
@@ -145,7 +145,7 @@ def test_failed_run_does_not_move_the_mark(bronze: LocalBronze) -> None:
     assert seen[0].url.params["updatedFrom"] == "2026-12-20T06:00:00Z"
 
 
-def test_rerun_on_the_same_day_is_idempotent(bronze: LocalBronze) -> None:
+def test_rerun_on_the_same_day_keeps_both_runs(bronze: LocalBronze) -> None:
     client, _ = serve(page(["r1", "r2"], "2026-12-20T10:00:00Z"))
     ingest_incremental(FTS_RELEASES, client, bronze, now=DAY1, run_id="run-a")
     client, _ = serve(page(["r1", "r2"], "2026-12-20T10:00:00Z"))
@@ -153,7 +153,76 @@ def test_rerun_on_the_same_day_is_idempotent(bronze: LocalBronze) -> None:
         FTS_RELEASES, client, bronze, now=DAY1 + timedelta(minutes=30), run_id="run-b"
     )
 
-    # One partition holding one copy of each release, not two runs stacked up.
-    assert stored_release_ids(bronze, DAY1) == ["r1", "r2"]
+    # Bronze keeps both copies (append-only, ADR-0033); silver's MERGE on
+    # (source, release id) is what makes the rerun idempotent end to end.
+    assert stored_release_ids(bronze, DAY1) == ["r1", "r2", "r1", "r2"]
+    assert set(stored_release_ids(bronze, DAY1)) == {"r1", "r2"}
     manifests = sorted(p.name for p in bronze.manifests_path("fts", "releases").iterdir())
-    assert manifests == ["run-a.json", "run-b.json"]  # but both runs are on record
+    assert manifests == ["run-a.json", "run-b.json"]
+
+
+# --- A fake API that honours the window ----------------------------------------
+
+
+class WindowedFakeApi:
+    """Serves one release per day, filtered by updatedFrom/updatedTo like the real API."""
+
+    def __init__(self, days: list[str]) -> None:
+        self.days = days  # e.g. "2026-12-20"
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        start = datetime.fromisoformat(request.url.params["updatedFrom"])
+        end = datetime.fromisoformat(request.url.params["updatedTo"])
+        wanted = [d for d in self.days if start <= datetime.fromisoformat(f"{d}T12:00:00Z") < end]
+        body = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        template = body["releases"][0]
+        body["releases"] = [template | {"id": f"d{d}", "date": f"{d}T12:00:00Z"} for d in wanted]
+        body.pop("links", None)
+        return httpx.Response(200, content=json.dumps(body).encode())
+
+    def client(self) -> PoliteClient:
+        transport = httpx.MockTransport(self.handler)
+        return PoliteClient(FTS_RELEASES.policy, transport=transport, sleep=lambda s: None)
+
+
+def all_stored_release_ids(bronze: LocalBronze) -> set[str]:
+    ids: set[str] = set()
+    for path in (bronze.root / "source=fts").rglob("page-*.json.gz"):
+        ids |= {r["id"] for r in json.loads(gzip.decompress(path.read_bytes()))["releases"]}
+    return ids
+
+
+def test_same_day_rerun_after_catch_up_loses_nothing(bronze: LocalBronze) -> None:
+    # Reproduces the data-loss case: a catch-up run, then a rerun on the same day.
+    api = WindowedFakeApi([f"2026-12-{d}" for d in range(20, 26)])
+    first_day = datetime(2026, 12, 21, 6, 0, tzinfo=UTC)
+    ingest_incremental(FTS_RELEASES, api.client(), bronze, now=first_day, run_id="d21")
+
+    # Nothing runs on 22 to 24 December; 25 December catches up several days.
+    catch_up = datetime(2026, 12, 25, 6, 0, tzinfo=UTC)
+    ingest_incremental(FTS_RELEASES, api.client(), bronze, now=catch_up, run_id="d25")
+    # A rerun an hour later plans its window from the mark the catch-up just moved.
+    ingest_incremental(
+        FTS_RELEASES, api.client(), bronze, now=catch_up + timedelta(hours=1), run_id="d25b"
+    )
+
+    expected = {f"d2026-12-{d}" for d in range(20, 25)}  # 25th's release is at noon
+    assert all_stored_release_ids(bronze) >= expected
+
+
+def test_explicit_window_on_a_day_with_a_daily_run_loses_nothing(bronze: LocalBronze) -> None:
+    api = WindowedFakeApi([f"2026-12-{d}" for d in range(18, 22)])
+    ingest_incremental(FTS_RELEASES, api.client(), bronze, now=DAY1, run_id="daily")
+    before = all_stored_release_ids(bronze)
+
+    # A repair run for an older window on the same day must not wipe the daily data.
+    ingest_packages(
+        FTS_RELEASES,
+        api.client(),
+        bronze,
+        datetime(2026, 12, 18, tzinfo=UTC),
+        datetime(2026, 12, 19, tzinfo=UTC),
+        now=DAY1 + timedelta(hours=2),
+        run_id="repair",
+    )
+    assert all_stored_release_ids(bronze) >= before | {"d2026-12-18"}
