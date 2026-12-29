@@ -42,3 +42,4 @@ ADRs 0001 to 0026 were transcribed from the decision log in the
 | [0029](0029-polite-http-client.md) | One polite HTTP client built on httpx, with per-source policies | Proposed |
 | [0030](0030-bronze-partition-swap.md) | Bronze pages are raw bytes, written to staging and swapped in per partition | Proposed |
 | [0031](0031-cf-published-window-and-window-check.md) | Read Contracts Finder by published window, and count releases dated outside the window | Proposed |
+| [0032](0032-watermark-from-run-manifests.md) | Incremental windows from a high-water mark in the run manifests, with a 1-day overlap | Proposed |

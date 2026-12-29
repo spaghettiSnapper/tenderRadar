@@ -44,3 +44,12 @@ Detail in ADR-0003 and ADR-0029.
   One paging loop, and each source is a small declarative definition: URL,
   window parameter names and rate-limit policy. The quirks live in data, not
   in copies of the loop.
+- **"How does your incremental load work?"** A high-water mark: the latest
+  window end of any successful run, read from the run manifests I already keep
+  in bronze, so there's no separate state to drift. The next run goes from that
+  mark minus a day up to now. A failed run never moves the mark, so a missed
+  day heals itself on the next run.
+- **"Doesn't the overlap create duplicates?"** In bronze, yes, across days,
+  and that's deliberate: bronze is the raw record. Silver MERGEs on source and
+  release id, so the duplicates collapse there. Within a day, a rerun replaces
+  the partition, and a test proves two runs leave one copy.

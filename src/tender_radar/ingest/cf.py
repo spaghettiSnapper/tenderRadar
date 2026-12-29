@@ -1,6 +1,6 @@
 """Contracts Finder: page OCDS search results for a time window into bronze.
 
-    uv run python -m tender_radar.ingest.cf                       # yesterday (UTC)
+    uv run python -m tender_radar.ingest.cf   # incremental, from the last good run
     uv run python -m tender_radar.ingest.cf --from 2026-12-18T00:00:00Z --to 2026-12-19T00:00:00Z
 
 Facts checked against the live API on 21 December 2026:
