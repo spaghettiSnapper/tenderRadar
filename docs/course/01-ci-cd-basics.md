@@ -25,21 +25,12 @@ waits for a sign-off before it touches prod.
 | OIDC federated credential | Azure trusts tokens from this repo + environment | Windows authentication instead of a SQL login with a password |
 | Variable vs secret | Plain config vs encrypted value | A config table vs a credential object |
 
-## How OIDC works, step by step
+## How GitHub signs in to Azure
 
-1. A job with `permissions: id-token: write` asks GitHub for a signed token.
-2. The token says who is asking, in its `sub` (subject) claim, for example
-   `repo:spaghettiSnapper@115044532/tenderRadar@<repo id>:environment:prod`.
-3. `azure/login` hands that token to Microsoft Entra ID.
-4. Entra checks the signature (issuer `https://token.actions.githubusercontent.com`),
-   the audience (`api://AzureADTokenExchange`) and that the subject matches a
-   federated credential on an app registration, character for character.
-5. If it matches, Entra returns an Azure access token that lasts about an hour.
-   Nothing reusable was ever stored in GitHub.
-
-Why the IDs in the subject: names can be renamed or reused, numeric IDs never
-are. Repositories created after 15 July 2026 get this "immutable" subject by
-default, which stops a recreated repo with the same name from inheriting trust.
+With OIDC federation: GitHub vouches for the job with a short-lived signed
+token, and Entra ID swaps it for an Azure token if it matches a rule we set up.
+No password is stored anywhere. This needs its own note:
+[OIDC federation](01b-oidc-federation.md).
 
 ## Least privilege, twice
 
