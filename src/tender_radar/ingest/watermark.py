@@ -7,9 +7,9 @@ the run manifests that bronze already keeps. T-SQL analogy:
     WHERE source = 'fts' AND status = 'succeeded';
 
 The next window starts one day before that mark. The overlap means a release
-published late, or a run that was retried, is never missed; idempotent writes
-in bronze (ADR-0030) and a MERGE in silver mean the overlap costs only a few
-repeated rows.
+published late, or a run that was retried, is never missed. Bronze is
+append-only (ADR-0033), so a rerun can never remove what an earlier run
+stored, and silver's MERGE on (source, release id) absorbs the repeats.
 """
 
 from __future__ import annotations

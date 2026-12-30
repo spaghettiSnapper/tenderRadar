@@ -1,6 +1,9 @@
 # ADR-0032: Incremental windows from a high-water mark in the run manifests, with a 1-day overlap
 
 - Status: Proposed
+- Amended by: ADR-0033. As first written, a same-day rerun after a catch-up
+  replaced the catch-up's partition with a narrower window and lost data;
+  bronze is now append-only.
 - Date: 2026-12-28
 - Deciders: David
 
@@ -38,7 +41,7 @@ The mark has to live somewhere. Every run already writes a manifest to
 - There is no separate state file or table to keep in step with the data, and
   nothing new to provision in Azure. The cost is reading one small JSON file
   per past run, which is a few hundred files a year.
-- The overlap means a release can land in two daily partitions. Silver must
+- The overlap means a release can land in two runs' folders. Silver must
   MERGE on (source, release id), as the design already requires (ADR-0016);
   bronze never de-duplicates.
 - An explicit window that ends later than every daily run would move the
