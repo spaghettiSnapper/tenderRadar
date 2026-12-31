@@ -6,6 +6,9 @@ Layout under the bronze root:
         page-0001.json.gz
         page-0002.json.gz
         manifest.json
+    source=companieshouse/endpoint=basic_company_data/ingest_date=2026-12-31/run_id=.../
+        BasicCompanyDataAsOneFile-2026-12-01.zip                (bulk files: stored as received)
+        manifest.json
     _manifests/source=fts/endpoint=releases/<run_id>.json   (every run, pass or fail)
     _staging/<run_id>/...                                   (only while a run is writing)
 
@@ -129,6 +132,17 @@ class PartitionWriter:
         path.write_bytes(compressed)
         self.bytes_raw += len(content)
         self.bytes_stored += len(compressed)
+        return path
+
+    def new_file(self, name: str) -> Path:
+        """A path in staging for a file the caller writes itself, such as a large
+        download that is streamed straight to disk. Stored as received, not gzipped."""
+        unsafe = "/" in name or "\\" in name or name.startswith(".")
+        if not name or unsafe or name == "manifest.json":
+            raise ValueError(f"not a plain file name: {name!r}")
+        path = self.staging / name
+        if path.exists():
+            raise FileExistsError(f"{name} is already in this run")
         return path
 
     def commit(self, manifest: dict[str, Any]) -> Path:

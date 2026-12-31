@@ -13,6 +13,7 @@ list below is a plan; a note links once it exists.
 | 03 | [HTTP clients that are polite](03-polite-http-clients.md) | 1 | Pacing, retries, `Retry-After`, back-off, recorded test responses |
 | 04 | [OCDS: releases, records and paging](04-ocds-paging-and-bronze.md) | 1 | Releases vs compiled records, cursors, the ocid |
 | 05 | [Incremental loads and idempotency](05-incremental-loads.md) | 1 | Watermarks with overlap, reruns without duplicates (MERGE thinking) |
+| 05b | [Bulk files and checksums](05b-bulk-files-and-checksums.md) | 1 | Streaming downloads, Content-Length, CRC vs SHA-256, skip what you have |
 | 06 | The medallion architecture | 1 to 6 | Bronze, silver, gold; rebuildability; collect wide, refine narrow |
 | 07 | Terraform and remote state | 2 | Providers, state, plan and apply, the bootstrap layer |
 | 08 | Identity in Azure | 2 | Managed identity, RBAC, Key Vault, Entra-only SQL auth |

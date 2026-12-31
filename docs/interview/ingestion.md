@@ -59,3 +59,22 @@ Detail in ADR-0003 and ADR-0029.
   rerun asked for one day and replaced five. The test missed it because the
   fake API ignored the window. I fixed it by making bronze append-only, and
   added a fake API that honours the window so the test reproduces it.
+- **"How do you download a large file without running out of memory?"** I
+  stream it: the HTTP response is read 1 MB at a time and each chunk goes
+  straight to disk, through a SHA-256 hash on the way. Memory stays flat
+  whether the file is 5 MB or 5 GB. It still goes through the same retry
+  loop as the API calls, so `Retry-After` and back-off apply (ADR-0034).
+- **"How do you know a download is complete and not corrupt?"** Three checks,
+  cheapest first: the byte count against `Content-Length`, because a dropped
+  connection can end with a 200 and no error; every CRC-32 inside the zip; and
+  that the expected CSV is there, recording its header so a column change
+  shows up. Only then does the run folder become visible in bronze.
+- **"The source publishes no checksum. Why compute one?"** The zip's CRCs check
+  arrival. The SHA-256 is my fingerprint: it ties silver back to exact bytes,
+  shows whether a re-download changed anything, and detects later changes in
+  storage. I'm careful to say which hash does which job.
+- **"The job runs daily but the file is monthly. How do you avoid 30
+  downloads?"** Before any request, the run checks its own manifests for a
+  successful run that stored this month's file name. If it's there, it records
+  "skipped" and makes no request. Same principle as my high-water mark: the
+  run log is the state.
