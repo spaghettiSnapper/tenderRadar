@@ -161,6 +161,26 @@ class Settings(BaseModel):
         return self.tracking.niche
 
 
+def _describe_yaml_error(exc: yaml.YAMLError) -> str:
+    """Say what is wrong and where, without quoting the file.
+
+    PyYAML's own message includes the broken line, which may hold a secret.
+    """
+    if not isinstance(exc, yaml.MarkedYAMLError):
+        return str(exc)  # ReaderError: one illegal character and its position
+
+    # Only the scanner's `problem` is safe to repeat: it quotes one character at
+    # most. Later stages quote whole aliases and tags, such as "*my-secret".
+    problem = exc.problem if isinstance(exc, yaml.scanner.ScannerError) else None
+    parts = []
+    for text, mark in ((exc.context, exc.context_mark), (problem, exc.problem_mark)):
+        where = f"line {mark.line + 1}, column {mark.column + 1}" if mark else None
+        part = " at ".join(p for p in (text, where) if p)
+        if part:
+            parts.append(part)
+    return "; ".join(parts)
+
+
 def load_tracking_config(path: Path) -> TrackingConfig:
     """Read and validate the YAML file, with the path in any error message."""
     try:
@@ -173,7 +193,8 @@ def load_tracking_config(path: Path) -> TrackingConfig:
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+        # `from None`: a traceback would otherwise print the original error too.
+        raise ConfigError(f"{path} is not valid YAML: {_describe_yaml_error(exc)}") from None
 
     try:
         return TrackingConfig.model_validate(data or {})
