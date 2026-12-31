@@ -57,7 +57,9 @@ class ConfigError(Exception):
 class _Strict(BaseModel):
     """Base for YAML models: immutable, and unknown keys are an error."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # Errors name the key and the rule, never the value: a rejected value may
+    # be a secret under the wrong name, where no SecretStr field masks it.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class Niche(_Strict):
@@ -134,6 +136,7 @@ class RuntimeSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="forbid",
         frozen=True,
+        hide_input_in_errors=True,  # as in _Strict: a rejected value may be a secret
     )
 
     environment: Environment = Environment.LOCAL
