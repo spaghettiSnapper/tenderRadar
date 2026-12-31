@@ -14,6 +14,9 @@ Detail in ADR-0028 (and ADR-0014 in the system design).
 - **"How do you keep secrets out of logs?"** `SecretStr` masks the value in
   repr and serialisation, and the YAML model forbids unknown keys, so a key
   pasted into the committed file fails validation instead of being used.
+  Validation errors name the key and the rule but not the rejected value
+  (`hide_input_in_errors`), because a secret under a misspelt name never reaches
+  its `SecretStr` field.
 - **"Why not one settings object with every source merged?"** Merging lets any
   environment variable override reviewed product config. Keeping one source per
   value makes precedence trivial and auditable.
