@@ -75,6 +75,11 @@ Detail in ADR-0003 and ADR-0029.
   storage. I'm careful to say which hash does which job.
 - **"The job runs daily but the file is monthly. How do you avoid 30
   downloads?"** Before any request, the run checks its own manifests for a
-  successful run that stored this month's file name. If it's there, it records
-  "skipped" and makes no request. Same principle as my high-water mark: the
-  run log is the state.
+  successful run that stored the current file name, found on the official
+  download page. If it's there, it records "skipped" and downloads nothing.
+  Same principle as my high-water mark: the run log is the state.
+- **"Tell me about an assumption that turned out wrong."** I assumed the
+  monthly file was dated the 1st, so I could compute its name. The first live
+  check was a 404: the date is the publication day. Because the design said
+  "verify live", it was caught before merge, and the code now reads the one
+  link from the download page instead.

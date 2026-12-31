@@ -3,18 +3,22 @@
     uv run python -m tender_radar.ingest.companies_house           # latest file, if new
     uv run python -m tender_radar.ingest.companies_house --force   # download it again
 
-Companies House publishes a snapshot of every live company once a month as
-one zipped CSV, `BasicCompanyDataAsOneFile-YYYY-MM-DD.zip` (469 MB on
-10 December 2026), at https://download.companieshouse.gov.uk/. Silver loads it into
+Companies House publishes a snapshot of every live company as one zipped CSV,
+`BasicCompanyDataAsOneFile-YYYY-MM-DD.zip`, listed on its download page
+https://download.companieshouse.gov.uk/en_output.html. Checked live on
+31 December 2026: the file then was `BasicCompanyDataAsOneFile-2026-12-31.zip`,
+491,927,550 bytes, sent with `Content-Length`, and the page says the snapshot
+is "updated within 5 working days of the previous month end". The date in the
+name is the day it was published, not a fixed day of the month. Silver loads it into
 `company_basic` for supplier name matching and company status (design doc,
 "Medallion flow"). This module only gets the file into bronze, safely:
 
-1. **Name** the file from the date: the snapshot for a month is dated the
-   1st. If this month's file is not up yet (404), fall back to last month's.
-   We do not read the HTML download page for links (no scraping, ADR-0003).
-2. **Skip** if a successful run has already stored that snapshot, so a daily
-   schedule downloads it once a month, not 30 times. A skipped run makes no
-   request at all.
+1. **Find** the current file name on the download page. We read only the
+   one link to the bulk file, never data from the page (ADR-0034 explains why
+   this is not the scraping ADR-0003 rules out).
+2. **Skip** if a successful run has already stored that file, so a daily
+   schedule downloads it once a month, not 30 times. A skipped run makes one
+   small request (the page) and no download.
 3. **Stream** it to staging through `PoliteClient.download`, hashing as it
    arrives: the body is never held in memory.
 4. **Verify** it before it becomes visible: the byte count matches
@@ -34,10 +38,11 @@ import argparse
 import io
 import json
 import logging
+import re
 import zipfile
 import zlib
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -47,7 +52,6 @@ from tender_radar.bronze import LocalBronze, Partition
 from tender_radar.http_client import (
     COMPANIES_HOUSE_DOWNLOAD,
     PoliteClient,
-    RequestRejected,
     SourceError,
 )
 from tender_radar.ingest.ocds import IngestError, new_run_id
@@ -56,28 +60,40 @@ log = logging.getLogger(__name__)
 
 SOURCE = "companieshouse"
 ENDPOINT = "basic_company_data"
-DOWNLOAD_BASE = "https://download.companieshouse.gov.uk/"
+DOWNLOAD_PAGE = "https://download.companieshouse.gov.uk/en_output.html"
+
+# The single-file snapshot. The page also links the same data split into parts
+# (BasicCompanyData-YYYY-MM-DD-partN_M.zip); this pattern deliberately skips those.
+_FILE_LINK = re.compile(
+    r"""href\s*=\s*["']?([^"'\s>]*?(BasicCompanyDataAsOneFile-(\d{4}-\d{2}-\d{2})\.zip))""",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
 class SnapshotFile:
-    """One monthly bulk file."""
+    """One bulk file offered on the download page."""
 
+    url: str
+    name: str
     snapshot_date: date
 
-    @property
-    def name(self) -> str:
-        return f"BasicCompanyDataAsOneFile-{self.snapshot_date.isoformat()}.zip"
 
-    def url(self, base: str = DOWNLOAD_BASE) -> str:
-        return urljoin(base, self.name)
-
-
-def candidate_snapshots(today: date) -> list[SnapshotFile]:
-    """This month's file, then last month's, newest first."""
-    this_month = today.replace(day=1)
-    last_month = (this_month - timedelta(days=1)).replace(day=1)
-    return [SnapshotFile(this_month), SnapshotFile(last_month)]
+def find_latest_snapshot(page_html: str, page_url: str = DOWNLOAD_PAGE) -> SnapshotFile:
+    """The newest single-file snapshot linked from the download page."""
+    found: dict[date, SnapshotFile] = {}
+    for href, name, day in _FILE_LINK.findall(page_html):
+        try:
+            snapshot_date = date.fromisoformat(day)
+        except ValueError:
+            continue
+        found[snapshot_date] = SnapshotFile(urljoin(page_url, href), name, snapshot_date)
+    if not found:
+        raise IngestError(
+            f"no BasicCompanyDataAsOneFile-YYYY-MM-DD.zip link on {page_url}; "
+            "the page or the file naming may have changed"
+        )
+    return found[max(found)]
 
 
 def stored_snapshots(bronze: LocalBronze) -> dict[str, dict[str, Any]]:
@@ -127,7 +143,7 @@ def ingest_snapshot(
     bronze: LocalBronze,
     *,
     force: bool = False,
-    base_url: str = DOWNLOAD_BASE,
+    page_url: str = DOWNLOAD_PAGE,
     now: datetime | None = None,
     run_id: str | None = None,
 ) -> dict[str, Any]:
@@ -151,43 +167,30 @@ def ingest_snapshot(
 
     writer = None
     try:
-        stored = stored_snapshots(bronze)
-        for snapshot in candidate_snapshots(partition.ingest_date):
-            manifest |= {
-                "file_name": snapshot.name,
-                "file_url": snapshot.url(base_url),
-                "snapshot_date": snapshot.snapshot_date.isoformat(),
-            }
-            earlier = stored.get(snapshot.name)
-            if earlier is not None and not force:
-                manifest |= {
-                    "status": "skipped",
-                    "reason": f"already stored by run {earlier.get('run_id')}",
-                    "finished_at": _now_iso(),
-                    "requests": client.stats.requests,
-                }
-                bronze.write_run_manifest(partition, run_id, manifest)
-                log.info("%s: %s already in bronze; nothing to do", SOURCE, snapshot.name)
-                return manifest
+        page = client.get(page_url, headers={"Accept": "text/html"})
+        snapshot = find_latest_snapshot(page.text, str(page.url))
+        manifest |= {
+            "file_name": snapshot.name,
+            "file_url": snapshot.url,
+            "snapshot_date": snapshot.snapshot_date.isoformat(),
+        }
 
-            writer = bronze.begin(partition, run_id)
-            log.info("%s: downloading %s", SOURCE, snapshot.url(base_url))
-            try:
-                download = client.download(snapshot.url(base_url), writer.new_file(snapshot.name))
-            except RequestRejected as exc:
-                if exc.status != 404:
-                    raise
-                writer.abort()
-                writer = None
-                log.info("%s: %s is not published yet", SOURCE, snapshot.name)
-                continue
-            archive = verify_zip(download.path)
-            break
-        else:
-            raise IngestError(
-                "neither this month's nor last month's file exists; "
-                "the file naming may have changed"
-            )
+        earlier = stored_snapshots(bronze).get(snapshot.name)
+        if earlier is not None and not force:
+            manifest |= {
+                "status": "skipped",
+                "reason": f"already stored by run {earlier.get('run_id')}",
+                "finished_at": _now_iso(),
+                "requests": client.stats.requests,
+            }
+            bronze.write_run_manifest(partition, run_id, manifest)
+            log.info("%s: %s already in bronze; nothing to do", SOURCE, snapshot.name)
+            return manifest
+
+        writer = bronze.begin(partition, run_id)
+        log.info("%s: downloading %s", SOURCE, snapshot.url)
+        download = client.download(snapshot.url, writer.new_file(snapshot.name))
+        archive = verify_zip(download.path)
     except (SourceError, IngestError, OSError) as exc:
         if writer is not None:
             writer.abort()

@@ -7,11 +7,22 @@
 ## Context
 
 Silver needs every live UK company (about 5.5 million rows) for supplier name
-matching and company status. Companies House publishes this once a month as
-one zipped CSV, `BasicCompanyDataAsOneFile-YYYY-MM-DD.zip`, 469 MB on
-10 December 2026 (design doc, "Sources and access"), at
-https://download.companieshouse.gov.uk/. It has no API, no paging and no
-published checksum.
+matching and company status. Companies House publishes this as one zipped CSV
+listed on https://download.companieshouse.gov.uk/en_output.html. There is no
+API for the file, no paging and no published checksum.
+
+Checked live on 31 December 2026:
+
+- The file was `BasicCompanyDataAsOneFile-2026-12-31.zip`: 491,927,550 bytes
+  (the page says "469Mb"), sent with `Content-Length`, `Last-Modified` 31 Dec
+  06:02 GMT. Inside is one CSV, `BasicCompanyDataAsOneFile-2026-12-31.csv`,
+  2.8 GB, with 55 columns starting `CompanyName, CompanyNumber`.
+- **The date in the name is the publication date**, not a fixed day:
+  `…-2026-12-01.zip` and `…-2026-11-01.zip` are 404s. The page says the
+  snapshot is "updated within 5 working days of the previous month end".
+- The `ETag` ends in `-59`, the form of a multipart upload, so it is not an
+  MD5 of the file and can't serve as a checksum.
+- The page also lists the same data split into seven part files.
 
 Forces:
 
@@ -19,18 +30,21 @@ Forces:
   JSON page) would cost about 0.5 GB of RAM in a small container.
 - A download can break off part-way and still look like a 200.
 - The job runs daily, but the file changes monthly.
-- Project rule: no scraping of web pages (ADR-0003).
+- Project rule: use only documented APIs and bulk files, no scraping of web
+  pages (ADR-0003).
 - Bronze is append-only (ADR-0033).
 
 ## Decision
 
-1. **Name the file from the date, don't read the download page.** The snapshot
-   for a month is dated the 1st. Try this month's file; on a 404, try last
-   month's. Two 404s fail the run with a message that the naming may have
-   changed.
-2. **Skip what is already stored.** Before any request, look in the run
-   manifests for a successful run that stored that file name. If found, record
-   a `skipped` manifest and make no request. `--force` downloads it again.
+1. **Find the file name on the download page.** Fetch the page and take the
+   newest `BasicCompanyDataAsOneFile-YYYY-MM-DD.zip` link; nothing else on the
+   page is read. This is how Companies House documents getting the bulk file,
+   so it falls under ADR-0003's "bulk files", not its "scraping": we take no
+   data from HTML. If the link is missing the run fails, saying the page or
+   naming may have changed.
+2. **Skip what is already stored.** Look in the run manifests for a
+   successful run that stored that file name. If found, record a `skipped`
+   manifest without downloading. `--force` downloads it again.
 3. **Stream to disk, hash on the way.** `PoliteClient.download` shares the
    retry loop with `get` (pacing, `Retry-After`, back-off) and writes 1 MB
    chunks straight into the run's staging folder while computing SHA-256. A
@@ -50,8 +64,8 @@ Forces:
 
 ## Consequences
 
-- A daily schedule costs nothing on 29 or 30 days of the month: no request,
-  just a manifest.
+- A daily schedule costs one small page request on the days nothing is new,
+  and downloads the file once per new snapshot, whenever it appears.
 - Memory use stays flat whatever the file size.
 - The SHA-256 is *our* fingerprint, not a check against Companies House, which
   publishes none. What it does give us: proof later that silver was loaded from
@@ -64,20 +78,21 @@ Forces:
   happens often.
 - Recording the CSV header means a column change shows up in the manifest
   before silver trips over it.
-- If Companies House stops dating the file on the 1st, runs fail loudly with
-  two 404s rather than loading the wrong thing.
+- If the page changes so the link can't be found, runs fail loudly rather
+  than loading the wrong thing. The regex is deliberately narrow: it only
+  matches the single-file name.
 - Each stored month is about 0.5 GB in bronze. At ADLS hot-tier prices that is
   pennies a month; a lifecycle rule can move old months to cool or archive later.
 
-To verify live (the download host was not reachable from the build session on
-31 December 2026): the 1st-of-month naming, that `Content-Length` is sent, and
-the CSV member name and header.
+A live run on 31 December 2026 took 19 seconds end to end (download and full
+CRC check), and a second run skipped after one page request.
 
 ## Alternatives considered
 
-- **Parse the download page for the link**: finds the file whatever its date,
-  but it is scraping a web page, which ADR-0003 rules out, and breaks if the
-  page layout changes.
+- **Work out the name from the date** (my first version assumed the 1st of
+  the month): no HTML at all, but the live check showed the date is the
+  publication day, so it would 404. Probing each day backwards would cost up
+  to ~35 requests to find one file.
 - **`get()` the whole body into memory**: simplest code, but about 0.5 GB of
   RAM for one response, and no way to hash as it arrives.
 - **Unzip into bronze**: easier for silver to read, but no longer "as

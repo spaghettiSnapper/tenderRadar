@@ -11,7 +11,7 @@ Contents:
 [2 Terms](#2-terms) ·
 [3 Streaming instead of loading](#3-streaming-instead-of-loading) ·
 [4 Knowing the file is whole](#4-knowing-the-file-is-whole) ·
-[5 Which file? Naming it without scraping](#5-which-file-naming-it-without-scraping) ·
+[5 Which file?](#5-which-file) ·
 [6 Once a month, not every day](#6-once-a-month-not-every-day) ·
 [7 The code, step by step](#7-the-code-step-by-step) ·
 [8 What can go wrong](#8-what-can-go-wrong) ·
@@ -23,8 +23,8 @@ Contents:
 To spot a supplier in a contract notice and check its health, silver needs a
 list of every live UK company: name, number, status, postcode. There are about
 5.5 million. Companies House publishes them as
-`BasicCompanyDataAsOneFile-2026-12-01.zip`: one zip, 469 MB, containing one
-CSV of a few GB.
+`BasicCompanyDataAsOneFile-2026-12-31.zip`: one zip of 492 MB, containing one
+CSV of 2.8 GB with 55 columns (checked 31 December 2026).
 
 The obvious approach is the one we use for API pages:
 
@@ -35,7 +35,7 @@ path.write_bytes(response.content)
 
 That has three problems.
 
-- **Memory.** `response.content` holds all 469 MB in RAM. Our container job
+- **Memory.** `response.content` holds all 492 MB in RAM. Our container job
   will run with 0.5 to 1 GB, and Python needs room for other things.
   The T-SQL equivalent is `SELECT *` into a table variable with no `WHERE`:
   fine on your laptop, fails in production.
@@ -45,7 +45,7 @@ That has three problems.
   smaller version of the data: it usually won't open at all, or worse, opens
   and fails halfway through loading.
 - **Waste.** The job runs daily. The file changes monthly. Downloading
-  469 MB thirty times a month to get one new file is rude to Companies House
+  492 MB thirty times a month to get one new file is rude to Companies House
   and slow for us.
 
 ## 2. Terms
@@ -155,8 +155,9 @@ with zipfile.ZipFile(path) as archive:
 ```
 
 `testzip()` decompresses every member and compares. It reads the full CSV
-(a few GB uncompressed) once, streaming, so it takes tens of seconds but no
-extra memory. This catches flipped bits and a broken end-of-file, which is
+(2.8 GB uncompressed) once, streaming, so it takes a few seconds to tens of
+seconds but no extra memory. The whole real run, download included, took 19
+seconds on 31 December 2026. This catches flipped bits and a broken end-of-file, which is
 where a zip keeps its table of contents. A truncated zip usually fails even
 earlier, with `BadZipFile`, because that table is missing.
 
@@ -167,7 +168,9 @@ column, the manifest shows it before silver fails on it.
 ### What about SHA-256? Who are we checking against?
 
 You might expect to compare our SHA-256 with one Companies House publishes.
-**They don't publish one** (as far as their download page shows). So the hash
+**They don't publish one.** The server does send an `ETag` header, and some
+servers make that the file's MD5, but this one ends in `-59`: the mark of a
+file uploaded in 59 parts, whose ETag is a hash of hashes, not of the file. So the hash
 is not a check on arrival. It is a fingerprint we keep, which lets us:
 
 - prove later that silver was loaded from *exactly* these bytes (lineage);
@@ -178,38 +181,62 @@ is not a check on arrival. It is a fingerprint we keep, which lets us:
 The CRCs do the arrival check. The SHA-256 does the "is this still the file
 we got" check. Being clear about which hash does which job is the point.
 
-## 5. Which file? Naming it without scraping
+## 5. Which file?
 
-The file name has a date in it. How do we know which date?
+The file name has a date in it. Which date?
 
-Option A is to load the HTML download page and look for a link matching
-`BasicCompanyDataAsOneFile-*.zip`. That is **scraping**: it depends on the
-page's HTML, which nobody promised to keep stable, and ADR-0003 says we don't
-do it.
+My first version guessed: "the monthly snapshot will be dated the 1st", so
+it could work out the name with no extra request. When the download host was
+reachable, the guess turned out wrong:
 
-Option B, which we use: the monthly snapshot is dated the **1st** of the month.
-So we can work out the name:
-
-```python
-def candidate_snapshots(today: date) -> list[SnapshotFile]:
-    this_month = today.replace(day=1)
-    last_month = (this_month - timedelta(days=1)).replace(day=1)
-    return [SnapshotFile(this_month), SnapshotFile(last_month)]
+```bash
+curl -sI https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-2026-12-01.zip
+# HTTP/2 404
+curl -sI https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-2026-12-31.zip
+# HTTP/2 200, content-length: 491927550
 ```
 
-- `today.replace(day=1)`: the 1st of this month.
-- `this_month - timedelta(days=1)`: the last day of the previous month, and
-  `.replace(day=1)` takes that to the 1st. This works across years: on
-  15 January 2026 it gives 1 December 2025.
+The date is the day the file was **published**, and the page only promises
+"within 5 working days of the previous month end". You can't compute it. (A
+good lesson in itself: an assumption that was only in a design doc became a
+404 the first time it met the real server. That is why every source fact in
+this repo is checked live and dated.)
 
-We try this month's file first. Early in the month it may not be published
-yet, so a **404** is expected and we try last month's. Two 404s mean our
-assumption about naming is wrong, and the run fails with a message saying so.
-Failing loudly is better than loading an old file and not noticing.
+So the run reads the official download page,
+`https://download.companieshouse.gov.uk/en_output.html`, and takes one thing
+from it: the link to the single-file snapshot.
+
+```python
+_FILE_LINK = re.compile(
+    r"""href\s*=\s*["']?([^"'\s>]*?(BasicCompanyDataAsOneFile-(\d{4}-\d{2}-\d{2})\.zip))""",
+    re.IGNORECASE,
+)
+```
+
+Reading the pattern from the inside out:
+
+- `BasicCompanyDataAsOneFile-(\d{4}-\d{2}-\d{2})\.zip`: the file name, with the
+  date captured as a group. `\d{4}` is four digits. The part files are named
+  `BasicCompanyData-2026-12-31-part1_7.zip`, which doesn't match, on purpose.
+- `[^"'\s>]*?`: anything before the name inside the link (a folder, or a full
+  URL), stopping at a quote, a space or `>`.
+- `href\s*=\s*["']?`: it must be the target of a link, with or without quotes.
+
+`find_latest_snapshot` collects every match, keeps the newest date, and turns
+the (usually relative) link into a full URL with `urljoin(page_url, href)`. No
+match at all fails the run with "the page or the file naming may have
+changed".
+
+**Isn't this scraping?** ADR-0003 says we use "documented APIs and bulk files"
+and don't scrape web pages. Scraping means taking *data* out of HTML meant for
+people, like notice details from a tender page. Here the data is the bulk
+file, and the page is how Companies House tells you where it is. We read one
+link and nothing else. ADR-0034 records that reading, so it is a decision, not
+a quiet exception.
 
 ## 6. Once a month, not every day
 
-Before making any request, the run looks through its own history:
+Once it knows the file name, the run looks through its own history:
 
 ```python
 def stored_snapshots(bronze):
@@ -220,8 +247,8 @@ def stored_snapshots(bronze):
     return stored
 ```
 
-If this month's file name is already there, the run writes a `skipped`
-manifest and stops, with **zero requests**. This is the same idea as the
+If that file name is already there, the run writes a `skipped` manifest and
+stops after **one small request** (the page), without downloading. This is the same idea as the
 high-water mark in note 05: the run manifests are the state, so there is no
 separate "last downloaded" setting to drift out of step.
 
@@ -230,12 +257,12 @@ In T-SQL terms:
 ```sql
 IF EXISTS (SELECT 1 FROM etl.RunLog
            WHERE Source = 'companieshouse' AND FileName = @file AND Status = 'succeeded')
-    RETURN;   -- already loaded this month's file
+    RETURN;   -- already loaded this file
 ```
 
-Early in a month, before the new file is up, each day's run makes one
-request (the 404 for this month), then finds last month's file stored and
-skips. That is one small request a day, which is fine.
+Notice the check is by file name, not by calendar month. If Companies House
+publishes twice in a month, we take both; if it publishes late, we just keep
+skipping until the new name appears.
 
 `--force` skips the check, for when you want to download again on purpose.
 Bronze is append-only (ADR-0033), so the new copy goes in a new run folder
@@ -247,38 +274,41 @@ beside the old one; nothing is overwritten.
 
 1. Make a run id and a partition:
    `source=companieshouse/endpoint=basic_company_data/ingest_date=<today>`.
-2. For this month's file, then last month's:
-   - if a successful run already stored it (and no `--force`): write a
+2. Fetch the download page and find the newest single-file link.
+3. Then:
+   - if a successful run already stored that file (and no `--force`): write a
      `skipped` manifest, return;
    - start a staging folder (`bronze.begin`), and ask it for a path with
      `writer.new_file(name)`. `new_file` refuses names with `/`, `\`, a leading
      `.`, or `manifest.json`, so a strange name can't write outside the run
      folder or overwrite the manifest;
-   - `client.download(url, path)`. On a 404, throw the staging folder away
-     and try the next month;
+   - `client.download(url, path)`;
    - `verify_zip(path)`: CRCs, a CSV, its header.
-3. If anything failed (network, verification, disk): throw away staging,
+4. If anything failed (network, verification, disk): throw away staging,
    write a `failed` manifest with the error, re-raise.
-4. Otherwise write the manifest into the folder and rename it into bronze
+5. Otherwise write the manifest into the folder and rename it into bronze
    (`writer.commit`), then record the manifest in `_manifests/` too.
 
-A successful manifest looks like this (shortened):
+The manifest from the real run on 31 December 2026 (shortened):
 
 ```json
 {
   "status": "succeeded",
-  "file_name": "BasicCompanyDataAsOneFile-2026-12-01.zip",
-  "snapshot_date": "2026-12-01",
-  "bytes": 469000000,
-  "content_length": 469000000,
-  "sha256": "3f9a…",
-  "csv_member": "BasicCompanyDataAsOneFile-2026-12-01.csv",
-  "csv_columns": ["CompanyName", "CompanyNumber", "RegAddress.CareOf", "…"],
+  "file_name": "BasicCompanyDataAsOneFile-2026-12-31.zip",
+  "snapshot_date": "2026-12-31",
+  "bytes": 491927550,
+  "content_length": 491927550,
+  "sha256": "c2c50f4204bd546a61aa25a31d8bffa544cf3311d4b91b7cbbb645d31581c80f",
+  "members": [{"name": "BasicCompanyDataAsOneFile-2026-12-31.csv",
+               "bytes": 2801821337, "compressed_bytes": 491927320}],
+  "csv_columns": ["CompanyName", "CompanyNumber", "RegAddress.CareOf", "…55 in all"],
   "same_bytes_as_run": null,
-  "requests": 1,
+  "requests": 2,
   "retries": 0
 }
 ```
+
+`requests` is 2: the page, then the file.
 
 Why keep the zip zipped? Bronze stores data **as received** (note 04). Unzipped
 it would be about five times bigger, and silver can read a CSV straight out of
@@ -293,8 +323,9 @@ a zip.
 | It keeps dropping | Run fails after 5 attempts, `failed` manifest | Don't retry forever; a person should look |
 | Server sends an HTML error page with a 200 | `not a readable zip` | Verification catches it; nothing reaches bronze |
 | Bits flipped in transit or on disk | `CRC mismatch` or a zlib error | Same |
-| This month's file not up yet | One 404, then last month's file (or skip) | Expected early in the month |
-| Companies House changes the naming | Two 404s: "the file naming may have changed" | Fail loudly rather than guess |
+| No new file yet | `skipped`, one page request | Normal on most days |
+| Page changes, or the file is renamed | "the page or the file naming may have changed" | Fail loudly rather than guess |
+| Page links a file that isn't there | 404, `failed` manifest | A 404 is not retried: it won't fix itself |
 | A column is renamed | Run succeeds, `csv_columns` differs from last month | Silver (phase 4) will compare and stop |
 | Disk fills up mid-download | `OSError`, `failed` manifest, staging removed | Nothing half-written is left visible |
 
@@ -376,12 +407,12 @@ uv run pytest -q tests/test_ingest_companies_house.py tests/test_http_client.py 
 Read `test_a_body_cut_short_is_retried_from_the_start`: it serves 100 bytes
 with a `Content-Length` of the full file, then the full file.
 
-### The real thing (about 470 MB)
+### The real thing (about 490 MB, under a minute)
 
 ```bash
 export TENDER_RADAR_BRONZE_ROOT=/tmp/bronze-ch
 uv run python -m tender_radar.ingest.companies_house    # downloads
-uv run python -m tender_radar.ingest.companies_house    # "skipped", no request
+uv run python -m tender_radar.ingest.companies_house    # "skipped" after one page request
 ls /tmp/bronze-ch/source=companieshouse/endpoint=basic_company_data/*/
 unset TENDER_RADAR_BRONZE_ROOT
 ```
@@ -391,12 +422,12 @@ unset TENDER_RADAR_BRONZE_ROOT
 <details>
 <summary>1. Why not just <code>client.get(url)</code> and write <code>response.content</code> to disk?</summary>
 
-It holds the whole 469 MB body in memory before writing a byte, and can't
+It holds the whole 492 MB body in memory before writing a byte, and can't
 hash or check it as it arrives. Streaming keeps memory at about one chunk.
 </details>
 
 <details>
-<summary>2. A download "succeeds" with a 200 but the file is 300 MB instead of 469 MB. Which check catches it first?</summary>
+<summary>2. A download "succeeds" with a 200 but the file is 300 MB instead of 492 MB. Which check catches it first?</summary>
 
 The byte count against `Content-Length`. It raises `IncompleteBody`, which the
 retry loop treats as transient, so the download starts again.
@@ -411,18 +442,19 @@ changes to bronze. The zip's own CRCs are what check the file on arrival.
 </details>
 
 <details>
-<summary>4. Why work out the file name from the date instead of reading the download page?</summary>
+<summary>4. Why does the run read the download page, when the project rule is "no scraping"?</summary>
 
-Reading the page for links is scraping, which ADR-0003 rules out, and it
-breaks when the HTML changes. The 1st-of-month naming is simple, and if it
-ever changes we get two 404s and a clear error rather than a wrong file.
+The file's date is its publication day, which can't be worked out in advance
+(the 1st-of-month guess was a 404). The page is the documented way to find the
+bulk file, and we read only that one link, no data. Scraping is taking data
+out of HTML; this is finding a file. ADR-0034 records it.
 </details>
 
 <details>
-<summary>5. It's 3 January and the December file is stored, but January's isn't published yet. How many requests does the daily run make, and what does it record?</summary>
+<summary>5. The new file isn't up yet and last month's is stored. What does the daily run do?</summary>
 
-One: the 404 for January's file. Then it finds December's stored and records
-a `skipped` manifest.
+One request for the page, finds last month's file name, sees it stored,
+records a `skipped` manifest. No download.
 </details>
 
 <details>
@@ -437,6 +469,8 @@ size. Silver can read the CSV straight from the zip.
 - Our decision: [ADR-0034](../adr/0034-companies-house-bulk-file-to-bronze.md);
   the retry rules are [ADR-0029](../adr/0029-polite-http-client.md), append-only
   bronze is [ADR-0033](../adr/0033-append-only-bronze-run-folders.md)
-- File name and size (469 MB) from the design doc's check on 10 December 2026
+- File name, size, headers and CSV columns from a live run on 31 December 2026;
+  publication timing from the download page
+  (<https://download.companieshouse.gov.uk/en_output.html>)
 - httpx streaming: <https://www.python-httpx.org/quickstart/#streaming-responses>
 - Python `zipfile.ZipFile.testzip`: <https://docs.python.org/3/library/zipfile.html>
