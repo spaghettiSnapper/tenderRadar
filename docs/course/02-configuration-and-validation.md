@@ -278,8 +278,30 @@ tender_radar_companies_house_key
 You still see which name is wrong and which rule it broke. The cost is that
 harmless mistakes, such as `LOUD`, aren't quoted either.
 
-One gap is left. If the YAML itself is malformed, the error quotes the line it
-failed on, whatever is there. Look before you paste that message anywhere.
+### The key in a file that can't be read
+
+There was one more way out. If the YAML itself is malformed, it fails before
+Pydantic sees it, and the YAML library's error quotes the line it stopped at.
+A key on that line would have been printed. PR 18 closed that too. Now you get
+the problem and where it is, and you look at the line yourself:
+
+```
+config/tender_radar.yaml is not valid YAML: mapping values are not allowed here at line 4, column 21
+```
+
+The code has a detail worth knowing:
+
+```python
+except yaml.YAMLError as exc:
+    raise ConfigError(f"{path} is not valid YAML: {_describe_yaml_error(exc)}") from None
+```
+
+When one error leads to another, Python normally prints both, so that you can
+trace the cause. Here the original contains the text we are hiding.
+`from None` tells Python to leave it out.
+
+The lesson from both fixes is the same. A secret can escape through an error
+message as easily as through a log line, so check what your errors print.
 
 ## 9. Try it
 
