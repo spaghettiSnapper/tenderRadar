@@ -329,11 +329,17 @@ first whenever something behaves oddly.
 Now make some mistakes. Copy the file, so that you can't damage the real one:
 
 ```bash
-cp config/tender_radar.yaml /tmp/practice.yaml
-export TENDER_RADAR_CONFIG_FILE=/tmp/practice.yaml
+mkdir -p data
+cp config/tender_radar.yaml data/practice.yaml
+export TENDER_RADAR_CONFIG_FILE=data/practice.yaml
 ```
 
-Make each change below in `/tmp/practice.yaml`, and undo it before the next.
+None of these prints anything when it works. In a terminal, silence means
+success, and you only hear about failures. To be sure, run `ls data`: you
+should see `practice.yaml`, and it should be in VS Code's file tree too. Git
+ignores the `data` folder, so the copy can't be committed by accident.
+
+Make each change below in `data/practice.yaml`, and undo it before the next.
 Before you run the command, predict whether it will be accepted.
 
 1. Change `min_value_gbp: 10000` to `-5`.
@@ -352,7 +358,8 @@ Before you run the command, predict whether it will be accepted.
 4. Refused: `cpv_prefixes has duplicates: ['72']`.
 </details>
 
-Then `unset TENDER_RADAR_CONFIG_FILE`. The tests cover the same cases:
+When you've finished, run `unset TENDER_RADAR_CONFIG_FILE`, or the program will
+go on using the practice file in that terminal. The tests cover the same cases:
 
 ```bash
 uv run pytest tests/test_settings.py -v
