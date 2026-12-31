@@ -35,6 +35,8 @@ and a run that starts, spends API calls, then fails hours later on a bad value.
    never reaches a `SecretStr` field, so validation errors also leave out the
    rejected value (`hide_input_in_errors=True`). The cost is that they no longer
    show harmless bad values either, only the key and the rule it broke.
+   YAML syntax errors likewise give the line and column but not the line itself,
+   which PyYAML's own message would quote.
 5. **Domain checks beyond types**: CPV prefixes are 2 to 8 digits with no
    duplicates, every exclusion must sit under an included prefix (otherwise it
    can never apply and is probably a typo), and saved-view regions must be ITL1
