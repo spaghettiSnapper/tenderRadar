@@ -52,18 +52,30 @@ them before doing any work.
 
 ## 2. Two kinds of setting
 
-Ask why a setting would change, and who should agree to it.
+Ask one question about each setting: **should it be the same everywhere?**
 
-| | What to track | How this environment runs |
+**If yes, it says what to track.** The list of CPV codes is an example. It's a
+decision about the product, so a laptop and Azure must agree on it, and
+changing it should be reviewed. These settings live in a YAML file in Git, and
+changing one takes a pull request.
+
+**If no, it says how this environment runs.** The folder where bronze is stored
+is an example. It has to be different on a laptop and in Azure. These settings
+are environment variables, set separately in each place.
+
+**Secrets are a special case of the second kind.** They are environment
+variables too, but in Azure their values are kept in Key Vault. Section 8
+covers them.
+
+Here is where some real settings go:
+
+| Setting | Same everywhere? | Where it lives |
 | --- | --- | --- |
-| Example | Which CPV codes are in the niche | Where bronze is stored, how much to log |
-| Changes when | The product changes | You move between a laptop and Azure |
-| Same everywhere? | Yes | No, that's its purpose |
-| Lives in | `config/tender_radar.yaml`, in Git | Environment variables |
-| Changed by | A pull request, so it is reviewed | Whoever runs that environment |
-
-Secrets are a third kind. They live in Azure Key Vault, and reach the program
-as environment variables. Section 8 covers them.
+| CPV codes to track | Yes | `config/tender_radar.yaml` |
+| Smallest contract value to track | Yes | `config/tender_radar.yaml` |
+| Bronze folder | No | Environment variable |
+| How much detail to log | No | Environment variable |
+| Companies House key | No, and it's secret | Key Vault, or `.env` on a laptop |
 
 T-SQL analogy: the YAML file is reference data deployed with the database
 project, the same everywhere. Environment variables are the SQLCMD variables
