@@ -31,7 +31,10 @@ and a run that starts, spends API calls, then fails hours later on a bad value.
    Models are frozen, so nothing changes configuration mid-run.
 4. **Secrets are `SecretStr`**, masked in `repr`, logs and JSON dumps. In Azure,
    the Container Apps Job maps the Key Vault secret to an environment variable,
-   so the code has one way to read it everywhere.
+   so the code has one way to read it everywhere. A secret under an unknown key
+   never reaches a `SecretStr` field, so validation errors also leave out the
+   rejected value (`hide_input_in_errors=True`). The cost is that they no longer
+   show harmless bad values either, only the key and the rule it broke.
 5. **Domain checks beyond types**: CPV prefixes are 2 to 8 digits with no
    duplicates, every exclusion must sit under an included prefix (otherwise it
    can never apply and is probably a typo), and saved-view regions must be ITL1
