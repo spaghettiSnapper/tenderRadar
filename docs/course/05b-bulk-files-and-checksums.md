@@ -29,7 +29,7 @@ CSV of a few GB.
 The obvious approach is the one we use for API pages:
 
 ```python
-response = client.get(url)          # the whole body is now in memory
+response = client.get(url)  # the whole body is now in memory
 path.write_bytes(response.content)
 ```
 
@@ -81,9 +81,9 @@ before the body has been read. You then pull the body out in chunks:
 
 ```python
 request = http.build_request("GET", url, headers={"Accept": "*/*"})
-response = http.send(request, stream=True)   # headers are here, body is not yet
+response = http.send(request, stream=True)  # headers are here, body is not yet
 with dest.open("wb") as out:
-    for chunk in response.iter_bytes(1024 * 1024):   # 1 MB at a time
+    for chunk in response.iter_bytes(1024 * 1024):  # 1 MB at a time
         out.write(chunk)
 ```
 
@@ -106,7 +106,7 @@ for chunk in response.iter_bytes(chunk_size):
     out.write(chunk)
     sha256.update(chunk)
 ...
-sha256.hexdigest()   # '3f9a…' 64 hex characters
+sha256.hexdigest()  # '3f9a…' 64 hex characters
 ```
 
 `update()` can be called many times; the result is the same as hashing the
@@ -151,7 +151,7 @@ computed by whoever made the zip. Python can check them all:
 
 ```python
 with zipfile.ZipFile(path) as archive:
-    bad = archive.testzip()      # None if every member's CRC matches
+    bad = archive.testzip()  # None if every member's CRC matches
 ```
 
 `testzip()` decompresses every member and compares. It reads the full CSV
