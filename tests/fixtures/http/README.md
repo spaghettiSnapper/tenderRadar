@@ -15,3 +15,4 @@ lists are shortened to two entries to keep the files small.
 
 Throttling responses (429, 503 and the CF 403) cannot be recorded without
 abusing the services, so tests build those from the documented behaviour.
+- `ch_download_page.html`: the download list from the Companies House bulk file page (`download.companieshouse.gov.uk/en_output.html`), recorded 31 December 2026, cut to the links section.

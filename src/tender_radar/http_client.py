@@ -11,19 +11,24 @@ through `PoliteClient`. It does four things a plain `httpx.get` does not:
 4. **Bounded retries** with exponential back-off on transient failures
    (500, 502, 504, timeouts, dropped connections), then a clear error.
 
+`download()` applies the same rules to a large file, streaming it to disk and
+hashing it as it arrives instead of holding it in memory (ADR-0034).
+
 Clock and sleep are injectable, so tests run instantly and can assert exactly
 how long the client would have waited.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeVar
 
 import httpx
 
@@ -57,6 +62,11 @@ class SourcePolicy:
 
 FIND_A_TENDER = SourcePolicy(name="fts")
 CONTRACTS_FINDER = SourcePolicy(name="cf", throttle_on_403=True)
+# The monthly bulk file: one page and one large file, so pacing barely matters, but a
+# slow read on a ~470 MB body needs a longer per-read timeout than the JSON APIs.
+COMPANIES_HOUSE_DOWNLOAD = SourcePolicy(name="companieshouse", timeout=300.0)
+
+T = TypeVar("T")
 
 
 class SourceError(Exception):
@@ -75,6 +85,22 @@ class SourceUnavailable(SourceError):
 
 class RequestRejected(SourceError):
     """The server rejected the request itself (for example a 400 or 404). Retrying won't help."""
+
+
+class IncompleteBody(Exception):
+    """A 2xx response whose body ended before `Content-Length` bytes arrived."""
+
+
+@dataclass(frozen=True)
+class Download:
+    """A file streamed to disk by `PoliteClient.download`."""
+
+    url: str  # after redirects
+    path: Path
+    bytes: int
+    sha256: str
+    content_length: int | None  # what the server promised, if it said
+    headers: dict[str, str]
 
 
 @dataclass
@@ -146,15 +172,71 @@ class PoliteClient:
                 self.policy.name, str(response.url), "response is not JSON", response.status_code
             ) from exc
 
-    def get(self, url: str, params: Mapping[str, Any] | None = None) -> httpx.Response:
+    def get(
+        self,
+        url: str,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> httpx.Response:
         """GET with pacing and retries. Returns only a 2xx response; raises otherwise."""
+        return self._with_retries(
+            url, lambda: self._http.get(url, params=params, headers=headers), lambda r: r
+        )
+
+    def download(self, url: str, dest: Path, chunk_size: int = 1024 * 1024) -> Download:
+        """Stream a large file to `dest`, hashing it on the way, with the same politeness.
+
+        The body is never held in memory. If the connection drops part-way, or
+        fewer bytes arrive than `Content-Length` promised, the attempt counts as
+        a transient failure and the next attempt starts the file again from byte
+        zero. (A server that supports `Range` could resume instead; restarting is
+        simpler and a monthly file can afford it.)
+        """
+
+        def send() -> httpx.Response:
+            request = self._http.build_request("GET", url, headers={"Accept": "*/*"})
+            return self._http.send(request, stream=True)
+
+        def save(response: httpx.Response) -> Download:
+            sha256 = hashlib.sha256()
+            written = 0
+            with dest.open("wb") as out:
+                for chunk in response.iter_bytes(chunk_size):
+                    out.write(chunk)
+                    sha256.update(chunk)
+                    written += len(chunk)
+            expected = response.headers.get("Content-Length")
+            if expected is not None and expected.isdigit() and int(expected) != written:
+                raise IncompleteBody(f"got {written} of {expected} bytes")
+            return Download(
+                url=str(response.url),
+                path=dest,
+                bytes=written,
+                sha256=sha256.hexdigest(),
+                content_length=int(expected) if expected and expected.isdigit() else None,
+                headers={
+                    k: response.headers[k]
+                    for k in ("Content-Type", "ETag", "Last-Modified")
+                    if k in response.headers
+                },
+            )
+
+        return self._with_retries(url, send, save)
+
+    def _with_retries(
+        self,
+        url: str,
+        send: Callable[[], httpx.Response],
+        on_success: Callable[[httpx.Response], T],
+    ) -> T:
+        """The shared retry loop: pace, send, classify the status, wait or give up."""
         policy = self.policy
         backoff = policy.backoff_base
 
         for attempt in range(1, policy.max_attempts + 1):
             self._pace()
             try:
-                response = self._http.get(url, params=params)
+                response = send()
             except httpx.TransportError as exc:
                 wait, reason = backoff, f"{type(exc).__name__}: {exc}"
                 backoff = min(backoff * 2, policy.backoff_max)
@@ -162,32 +244,41 @@ class PoliteClient:
                 status = response.status_code
                 self.stats.by_status[status] = self.stats.by_status.get(status, 0) + 1
                 if response.is_success:
-                    return response
-
-                if status in _THROTTLE_STATUSES:
-                    wait = self._retry_after(response)
-                    reason = f"HTTP {status}, server asked us to slow down"
-                    self.stats.throttled += 1
-                elif status == 403 and policy.throttle_on_403:
-                    wait = policy.throttle_403_wait
-                    reason = "HTTP 403, this source's rate-limit signal"
-                    self.stats.throttled += 1
-                elif status in _TRANSIENT_STATUSES:
-                    wait, reason = backoff, f"HTTP {status}"
-                    backoff = min(backoff * 2, policy.backoff_max)
+                    try:
+                        return on_success(response)
+                    except (httpx.TransportError, IncompleteBody) as exc:
+                        # The body broke off part-way: transient, like a dropped connection.
+                        wait, reason = backoff, f"body cut short: {type(exc).__name__}: {exc}"
+                        backoff = min(backoff * 2, policy.backoff_max)
+                    finally:
+                        response.close()
                 else:
-                    raise RequestRejected(
-                        policy.name, str(response.url), _describe(response), status
-                    )
+                    response.read()  # a streamed error body must be read before we describe it
+                    response.close()
+                    if status in _THROTTLE_STATUSES:
+                        wait = self._retry_after(response)
+                        reason = f"HTTP {status}, server asked us to slow down"
+                        self.stats.throttled += 1
+                    elif status == 403 and policy.throttle_on_403:
+                        wait = policy.throttle_403_wait
+                        reason = "HTTP 403, this source's rate-limit signal"
+                        self.stats.throttled += 1
+                    elif status in _TRANSIENT_STATUSES:
+                        wait, reason = backoff, f"HTTP {status}"
+                        backoff = min(backoff * 2, policy.backoff_max)
+                    else:
+                        raise RequestRejected(
+                            policy.name, str(response.url), _describe(response), status
+                        )
 
-                if wait > policy.max_retry_after:
-                    raise SourceUnavailable(
-                        policy.name,
-                        str(response.url),
-                        f"server asked us to wait {wait:.0f}s, "
-                        f"over the {policy.max_retry_after:.0f}s limit",
-                        status,
-                    )
+                    if wait > policy.max_retry_after:
+                        raise SourceUnavailable(
+                            policy.name,
+                            str(response.url),
+                            f"server asked us to wait {wait:.0f}s, "
+                            f"over the {policy.max_retry_after:.0f}s limit",
+                            status,
+                        )
 
             if attempt == policy.max_attempts:
                 raise SourceUnavailable(

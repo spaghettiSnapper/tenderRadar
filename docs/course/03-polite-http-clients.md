@@ -162,7 +162,10 @@ try in eight seconds.
 
 ## 6. The code
 
-This is the centre of `PoliteClient.get`, shortened:
+This is the centre of `PoliteClient.get`, shortened. (The loop now lives in
+`_with_retries`, which `get` and the streaming `download` share; see
+[Bulk files and checksums](05b-bulk-files-and-checksums.md). The rules are
+the same.)
 
 ```python
 for attempt in range(1, policy.max_attempts + 1):

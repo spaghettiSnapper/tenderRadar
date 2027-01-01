@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from tender_radar.http_client import (
+    COMPANIES_HOUSE_DOWNLOAD,
     CONTRACTS_FINDER,
     FIND_A_TENDER,
     USER_AGENT,
@@ -220,3 +221,44 @@ def test_parse_retry_after_forms() -> None:
 def test_fixtures_are_valid_json() -> None:
     for path in FIXTURES.glob("*.json"):
         json.loads(path.read_text(encoding="utf-8"))
+
+
+# --- Streaming downloads -------------------------------------------------------
+
+FILE_URL = "https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-2026-12-01.zip"
+
+
+def test_download_streams_to_disk_and_hashes(tmp_path):
+    import hashlib
+
+    body = bytes(range(256)) * 1000
+    client, _clock, seen = make_client(
+        COMPANIES_HOUSE_DOWNLOAD, [httpx.Response(200, content=body)]
+    )
+    result = client.download(FILE_URL, tmp_path / "f.zip", chunk_size=4096)
+
+    assert (tmp_path / "f.zip").read_bytes() == body
+    assert result.bytes == len(body) == result.content_length
+    assert result.sha256 == hashlib.sha256(body).hexdigest()
+    assert seen[0].headers["Accept"] == "*/*"
+    assert seen[0].headers["User-Agent"] == USER_AGENT
+
+
+def test_download_gives_up_when_every_body_is_cut_short(tmp_path):
+    def short() -> httpx.Response:
+        return httpx.Response(200, content=b"x" * 10, headers={"Content-Length": "1000"})
+
+    attempts = COMPANIES_HOUSE_DOWNLOAD.max_attempts
+    client, clock, _seen = make_client(COMPANIES_HOUSE_DOWNLOAD, [short() for _ in range(attempts)])
+    with pytest.raises(SourceUnavailable, match="body cut short"):
+        client.download(FILE_URL, tmp_path / "f.zip")
+    assert client.stats.retries == attempts - 1
+    assert clock.sleeps == [2.0, 4.0, 8.0, 16.0]
+
+
+def test_download_404_is_rejected_at_once(tmp_path):
+    client, _clock, seen = make_client(COMPANIES_HOUSE_DOWNLOAD, [httpx.Response(404, text="nope")])
+    with pytest.raises(RequestRejected) as info:
+        client.download(FILE_URL, tmp_path / "f.zip")
+    assert info.value.status == 404
+    assert len(seen) == 1

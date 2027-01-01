@@ -44,3 +44,4 @@ ADRs 0001 to 0026 were transcribed from the decision log in the
 | [0031](0031-cf-published-window-and-window-check.md) | Read Contracts Finder by published window, and count releases dated outside the window | Proposed |
 | [0032](0032-watermark-from-run-manifests.md) | Incremental windows from a high-water mark in the run manifests, with a 1-day overlap | Proposed |
 | [0033](0033-append-only-bronze-run-folders.md) | Bronze is append-only, with one folder per run; reruns never replace data | Proposed |
+| [0034](0034-companies-house-bulk-file-to-bronze.md) | Store the monthly Companies House bulk file in bronze unchanged, verified before commit | Proposed |
