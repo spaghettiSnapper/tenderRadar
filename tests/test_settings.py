@@ -1,6 +1,7 @@
 """Tests for configuration loading (ADR-0014, ADR-0028)."""
 
 import os
+import traceback
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,33 @@ def test_secret_in_yaml_is_rejected(tmp_path: Path) -> None:
         load_tracking_config(write(tmp_path, text))
 
 
+def test_secret_in_yaml_is_not_in_the_error(tmp_path: Path) -> None:
+    text = VALID_YAML + "api_key: made-up-key\n"
+    with pytest.raises(ConfigError, match="api_key") as excinfo:
+        load_tracking_config(write(tmp_path, text))
+    assert "made-up-key" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("line", "position"),
+    [
+        ('api_key: "made-up-key', "line 6, column 10"),  # quote never closed
+        ("api_key: made-up-key: x", "line 6, column 21"),  # stray colon
+        ("api_key: [made-up-key", "line 6, column 10"),  # bracket never closed
+        ("api_key: *made-up-key", "line 6, column 10"),  # read as an alias
+        ("api_key: !made-up-key x", "line 6, column 10"),  # read as a tag
+        ("api_key: !made-up-key!x y", "line 6, column 10"),  # read as a tag handle
+    ],
+)
+def test_yaml_syntax_error_gives_position_not_content(
+    tmp_path: Path, line: str, position: str
+) -> None:
+    with pytest.raises(ConfigError, match=f"not valid YAML: .*{position}") as excinfo:
+        load_tracking_config(write(tmp_path, VALID_YAML + line + "\n"))
+    # The formatted traceback includes any chained PyYAML error.
+    assert "made-up-key" not in "".join(traceback.format_exception(excinfo.value))
+
+
 def test_bad_region_in_saved_view(tmp_path: Path) -> None:
     text = VALID_YAML + "saved_views:\n  sw:\n    buyer_regions: [SW]\n"
     with pytest.raises(ConfigError, match="pattern"):
@@ -187,3 +215,11 @@ def test_api_key_is_masked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert key.get_secret_value() == "super-secret"
     assert "super-secret" not in repr(settings)
     assert "super-secret" not in settings.model_dump_json()
+
+
+def test_misnamed_secret_in_dotenv_is_not_in_the_error(tmp_path: Path) -> None:
+    # The real name ends in _API_KEY, so SecretStr never sees this value.
+    write(tmp_path, "TENDER_RADAR_COMPANIES_HOUSE_KEY=made-up-key\n", name=".env")
+    with pytest.raises(ConfigError, match="tender_radar_companies_house_key") as excinfo:
+        load_settings(write(tmp_path, VALID_YAML))
+    assert "made-up-key" not in str(excinfo.value)
